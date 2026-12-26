@@ -19,6 +19,8 @@ class PBarForegroundServiceContractTest {
         assertTrue(service.contains("startForegroundService("))
         assertTrue(service.contains("return START_STICKY"))
         assertTrue(service.contains("return START_NOT_STICKY"))
+        val start = service.substringAfter("override fun onStartCommand").substringBefore("override fun onDestroy")
+        assertTrue("Promote before any early stop", start.indexOf("promoteToForeground()") < start.indexOf("stopSelf()"))
         assertTrue(service.contains("stopForeground(STOP_FOREGROUND_REMOVE)"))
         assertTrue(service.contains("Settings.canDrawOverlays(context)"))
         assertTrue(service.contains("hasNotificationListenerAccess(context)"))

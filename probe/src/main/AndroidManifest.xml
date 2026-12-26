@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Never shipped. Built only for the emulator test in .github/workflows/release-smoke.yml. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application android:label="Probe" android:icon="@drawable/ic_stat_app">
+        <activity android:name=".ProbeActivity" android:exported="true" />
+    </application>
+</manifest>

@@ -10,10 +10,13 @@ PBar is an Android progress overlay inspired by the idea of a quick-glance statu
 - Per-app customisation for orientation, position, thickness, and colour.
 - Per-app allow/ignore controls.
 - Download/transfer, media, and Google Clock timer tracking switches.
+- Finds apps by itself: on a new install PBar starts following an app once it shows real progress. Apps you switched off are only suggested on Home.
+- Learns on your phone how fast each app's downloads usually move, and shows the time left on Home. Nothing is sent anywhere.
+- Keeps to one source at a time: playing media first, then timers, then downloads.
 - Media-session playback position estimation where Android exposes duration and position.
 - Fullscreen auto-hide using an optional accessibility helper.
 - Optional lock-screen display, subject to Android/device restrictions.
-- Material 3 Expressive interface with Home, Appearance, Apps, and Updates sections, plus a Quit button that stops the overlay until PBar is opened again.
+- Material 3 Expressive interface with Home and Settings, plus a Quit button that stops the overlay until PBar is opened again.
 - In-app GitHub Releases updater.
 - Portrait and landscape layouts; respects display cutouts and navigation insets.
 

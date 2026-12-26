@@ -43,13 +43,16 @@ class PBarForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!isEligible(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        // Android stops the whole app when a service started for the foreground ends before it
+        // was promoted, so promote first and check the settings afterwards.
         try {
             promoteToForeground()
         } catch (error: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!isEligible(this)) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -95,8 +98,9 @@ class PBarForegroundService : Service() {
 
         fun hasNotificationListenerAccess(context: Context): Boolean = runCatching {
             val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
-            val name = ComponentName(context, ProgressNotificationListener::class.java).flattenToString()
-            enabled.split(':').any { it.equals(name, ignoreCase = true) }
+            // Phones store either the short or the full form of the name.
+            val name = ComponentName(context, ProgressNotificationListener::class.java)
+            enabled.split(':').any { ComponentName.unflattenFromString(it) == name }
         }.getOrDefault(false)
 
         private fun isEligible(context: Context): Boolean {

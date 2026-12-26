@@ -1,6 +1,7 @@
 package com.n2k02.pbar
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,7 +13,7 @@ class SettingsConsistencyContractTest {
             .firstOrNull { it.isFile }?.readText() ?: error("Missing $relative")
         val menu = source.substringAfter("SettingsPage.MAIN -> {", "")
         assertTrue("Settings section missing", menu.isNotBlank())
-        assertTrue("Settings group title is missing", menu.contains("Make PBar your own"))
+        assertFalse("The header already names the page", menu.contains("Make PBar your own"))
         assertTrue("Settings menu item is missing", menu.contains("headlineContent = { Text(\"Appearance\") }"))
         assertTrue("Updates or diagnostic footer missing", menu.contains("headlineContent = { Text(\"About & updates\") }"))
         val divider = menu.indexOf("HorizontalDivider()")
