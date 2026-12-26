@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color as ComposeColor
 import android.os.SystemClock
@@ -62,6 +64,7 @@ private enum class SettingsPage(val title: String) { MAIN("Settings"), PERMISSIO
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         LiveUpdater.init(this)
         AppLog.init(applicationContext)
@@ -82,8 +85,11 @@ class MainActivity : ComponentActivity() {
                 "tv.twitch.android.app", "com.netflix.mediaclient",
                 "com.disney.disneyplus", "com.google.android.videos"
             )
+            val ignored = (installed - mediaPlayers - packageName).toSet()
             prefs.edit()
-                .putStringSet("ignored_packages", (installed - mediaPlayers - packageName).toSet())
+                .putStringSet("ignored_packages", ignored)
+                // Not the user's choice, so PBar may follow one of these once it shows real progress.
+                .putStringSet("ignored_by_default", ignored)
                 .putBoolean("default_ignored_v1", true)
                 .apply()
         }
@@ -154,8 +160,8 @@ class MainActivity : ComponentActivity() {
         val updateStatus by LiveUpdater.controller.status.collectAsState()
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val prefs = remember { getSharedPreferences("pbar", MODE_PRIVATE) }
-        var tab by remember { mutableStateOf(Tab.HOME) }
-        var settingsPage by remember { mutableStateOf(SettingsPage.MAIN) }
+        var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+        var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
         var startOnBoot by remember { mutableStateOf(prefs.getBoolean("start_on_boot", true)) }
         // Refresh permission indicators when returning from Android Settings.
         var permissionRevision by remember { mutableIntStateOf(0) }
@@ -168,12 +174,7 @@ class MainActivity : ComponentActivity() {
         }
         val overlayReady = remember(permissionRevision) { Settings.canDrawOverlays(this@MainActivity) }
         val listenerReady = remember(permissionRevision) {
-            runCatching {
-                val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
-                enabled.split(':').any {
-                    it.equals(ComponentName(this@MainActivity, ProgressNotificationListener::class.java).flattenToString(), ignoreCase = true)
-                }
-            }.getOrDefault(false)
+            PBarForegroundService.hasNotificationListenerAccess(this@MainActivity)
         }
         val pbarIcon = remember { loadAppIcon(packageManager, packageName) }
         var overlayEnabled by remember { mutableStateOf(true) }
@@ -213,19 +214,16 @@ class MainActivity : ComponentActivity() {
         var showForDownloads by remember { mutableStateOf(prefs.getBoolean("show_for_downloads", true)) }
         var showForMedia by remember { mutableStateOf(prefs.getBoolean("show_for_media", true)) }
         var showForTimers by remember { mutableStateOf(prefs.getBoolean("show_for_timers", true)) }
-        var ringSize by remember { mutableIntStateOf(prefs.getInt("ring_size", 36).coerceIn(24, 80)) }
-        var ringOffsetX by remember { mutableIntStateOf(prefs.getInt("ring_offset_x", 0).coerceIn(-150, 150)) }
-        var ringOffsetY by remember { mutableIntStateOf(prefs.getInt("ring_offset_y", 0).coerceIn(0, 80)) }
-        var ringStroke by remember { mutableIntStateOf(prefs.getInt("ring_stroke", 5).coerceIn(2, 10)) }
         var indicatorOpacity by remember { mutableIntStateOf(prefs.getInt("indicator_opacity", 100).coerceIn(20, 100)) }
         var roundedCorners by remember { mutableStateOf(prefs.getBoolean("rounded_corners", true)) }
         var emphasiseProgress by remember { mutableStateOf(prefs.getBoolean("emphasise_progress", true)) }
+        var autoTrack by remember { mutableStateOf(prefs.getBoolean("auto_track_apps", true)) }
         var knownPackages by remember { mutableStateOf(prefs.getStringSet("known_packages", emptySet())?.toSet() ?: emptySet()) }
         var appsSearch by remember { mutableStateOf("") }
         var appsFilter by remember { mutableStateOf("All") }
         var multiSelectApps by remember { mutableStateOf(false) }
         var selectedPackages by remember { mutableStateOf(setOf<String>()) }
-        var selectedApp by remember { mutableStateOf<String?>(null) }
+        var selectedApp by rememberSaveable { mutableStateOf<String?>(null) }
         BackHandler(enabled = selectedApp != null || tab != Tab.HOME) {
             when {
                 selectedApp != null -> selectedApp = null
@@ -256,14 +254,6 @@ class MainActivity : ComponentActivity() {
             "Green" to "#A6E3A1",
             "Orange" to "#FFB86C"
         )
-        var latestVersion by remember { mutableStateOf<String?>(null) }
-        var apkUrl by remember { mutableStateOf<String?>(null) }
-        var releaseUrl by remember { mutableStateOf("https://github.com/N2K02/PBar/releases/latest") }
-        var updateMessage by remember { mutableStateOf("Check GitHub for the latest PBar release.") }
-        var checking by remember { mutableStateOf(false) }
-        var downloading by remember { mutableStateOf(false) }
-        var downloadProgress by remember { mutableStateOf(0) }
-        var downloadedUri by remember { mutableStateOf<Uri?>(null) }
 
         var signalHas by remember { mutableStateOf(prefs.getBoolean("has_signal", false)) }
         var signalPackage by remember { mutableStateOf(prefs.getString("signal_package", "").orEmpty()) }
@@ -279,7 +269,23 @@ class MainActivity : ComponentActivity() {
         var diagnosticListenerConnected by remember { mutableStateOf(prefs.getBoolean("diagnostic_listener_connected", false)) }
         var diagnosticSessionError by remember { mutableStateOf(prefs.getString("diagnostic_session_error", "").orEmpty()) }
         var diagnosticNotificationSummary by remember { mutableStateOf(prefs.getString("diagnostic_notification_summary", "").orEmpty()) }
+        var signalTitle by remember { mutableStateOf("") }
+        var signalText by remember { mutableStateOf("") }
+        var signalSource by remember { mutableStateOf("") }
+        var signalEndsAt by remember { mutableLongStateOf(0L) }
+        var suggested by remember { mutableStateOf<Pair<String, String>?>(null) }
+        fun appLabel(pkg: String): String = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
         fun refreshSignalStatus() {
+            val source = prefs.getString("signal_package", "").orEmpty()
+            if (source != signalPackage || signalSource.isBlank()) signalSource = if (source.isBlank()) "" else appLabel(source)
+            signalTitle = prefs.getString("signal_title", "").orEmpty()
+            signalText = prefs.getString("signal_text", "").orEmpty()
+            signalEndsAt = prefs.getLong("signal_ends_elapsed", 0L)
+            val waiting = prefs.getStringSet("suggested_packages", emptySet()).orEmpty()
+                .filter { it in prefs.getStringSet("ignored_packages", emptySet()).orEmpty() }.minOrNull()
+            if (waiting != suggested?.first) suggested = waiting?.let { it to appLabel(it) }
             signalHas = prefs.getBoolean("has_signal", false)
             signalPackage = prefs.getString("signal_package", "").orEmpty()
             signalMedia = prefs.getBoolean("signal_media", false)
@@ -306,6 +312,22 @@ class MainActivity : ComponentActivity() {
             }
             sendBroadcast(Intent(ProgressNotificationListener.ACTION_REFRESH).setPackage(this@MainActivity.packageName))
             refreshSignalStatus()
+        }
+        /** Saves the app list; a choice made here is the user's own and is never changed automatically. */
+        fun saveIgnored(updated: Set<String>, changed: Set<String>) {
+            ignoredPackages = updated
+            prefs.edit().putStringSet("ignored_packages", updated)
+                .putStringSet("ignored_by_default", prefs.getStringSet("ignored_by_default", emptySet()).orEmpty() - changed)
+                .putStringSet("suggested_packages", prefs.getStringSet("suggested_packages", emptySet()).orEmpty() - changed)
+                .apply()
+        }
+        fun answerSuggestion(source: String, track: Boolean) {
+            if (track) saveIgnored(prefs.getStringSet("ignored_packages", emptySet()).orEmpty() - source, setOf(source))
+            else prefs.edit()
+                .putStringSet("dismissed_packages", prefs.getStringSet("dismissed_packages", emptySet()).orEmpty() + source)
+                .putStringSet("suggested_packages", prefs.getStringSet("suggested_packages", emptySet()).orEmpty() - source)
+                .apply()
+            recheckSignalStatus()
         }
         // Keep the Home status live while it is showing instead of a one-time snapshot.
         LaunchedEffect(tab) {
@@ -440,6 +462,22 @@ class MainActivity : ComponentActivity() {
                                     Text("Set up permissions")
                                 }
                             }
+                            suggested?.let { (source, label) ->
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                ) {
+                                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Follow $label too?", style = MaterialTheme.typography.titleMedium)
+                                        Text("It just showed progress, but it is switched off in your Apps list.",
+                                            style = MaterialTheme.typography.bodyMedium)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { answerSuggestion(source, track = true) }) { Text("Follow") }
+                                            TextButton(onClick = { answerSuggestion(source, track = false) }) { Text("Not now") }
+                                        }
+                                    }
+                                }
+                            }
                             ElevatedCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     val statusContainer = if (signalHas) MaterialTheme.colorScheme.primaryContainer
@@ -457,9 +495,12 @@ class MainActivity : ComponentActivity() {
                                                 when {
                                                     !signalHas -> "No active progress"
                                                     signalMedia && signalIndeterminate -> "Media playback is being tracked"
-                                                    signalMedia && signalDuration > 0L -> (if (signalPlaying) "Playing" else "Paused") + " · " + signalProgress + "%"
+                                                    signalMedia && signalDuration > 0L -> (if (signalPlaying) "Playing" else "Paused") + " · " +
+                                                        TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
                                                     signalMedia -> "Media timing unavailable"
                                                     signalIndeterminate -> "Tracking progress"
+                                                    signalEndsAt > 0L -> "$signalProgress% · " +
+                                                        TimeText.left((signalEndsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                                                     else -> "Progress · " + signalProgress + "%"
                                                 },
                                                 style = MaterialTheme.typography.bodyMedium,
@@ -467,6 +508,24 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                         PBarStatusBadge(if (signalHas) "LIVE" else "IDLE", statusContainer, statusContent)
+                                    }
+                                    if (signalHas) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                signalTitle.takeIf { it.isNotBlank() && it != signalPackage } ?: signalSource,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            )
+                                            val second = listOf(signalText, signalSource).filter { it.isNotBlank() && it != signalTitle }.distinct()
+                                            if (second.isNotEmpty()) Text(
+                                                second.joinToString(" · "),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                     if (signalHas && !signalIndeterminate) {
                                         LinearProgressIndicator(
@@ -511,12 +570,12 @@ class MainActivity : ComponentActivity() {
                                     HorizontalDivider()
                                     Text("Tracking details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     if (signalPackage.isNotBlank()) {
-                                        PBarDetailRow("Source app", signalPackage)
+                                        PBarDetailRow("Source app", signalSource.ifBlank { signalPackage })
                                     }
                                     if (signalMedia && signalDuration > 0L) {
                                         PBarDetailRow(
                                             "Playback position",
-                                            (signalPosition / 1000L).toString() + "s / " + (signalDuration / 1000L) + "s"
+                                            TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
                                         )
                                     }
                                     PBarDetailRow("Active media sessions", diagnosticSessionCount.toString())
@@ -769,6 +828,17 @@ class MainActivity : ComponentActivity() {
                                                 .setPackage(this@MainActivity.packageName))
                                         }) { Text("Reset tracking") }
                                     }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Find apps automatically", style = MaterialTheme.typography.titleSmall)
+                                            Text("Follows an app once it shows real progress. Apps you switched off are only suggested on Home.",
+                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(checked = autoTrack, onCheckedChange = {
+                                            autoTrack = it
+                                            prefs.edit().putBoolean("auto_track_apps", it).apply()
+                                        })
+                                    }
                                     listOf(
                                         Triple("Downloads and transfers", "Read notification progress when apps expose it.", showForDownloads),
                                         Triple("Music and media", "Track supported playback sessions.", showForMedia),
@@ -905,14 +975,12 @@ class MainActivity : ComponentActivity() {
                                             if (multiSelectApps && selectedPackages.isNotEmpty()) {
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = {
-                                                        ignoredPackages = ignoredPackages - selectedPackages
-                                                        prefs.edit().putStringSet("ignored_packages", ignoredPackages).apply()
+                                                        saveIgnored(ignoredPackages - selectedPackages, selectedPackages)
                                                         refreshOverlay()
                                                         selectedPackages = emptySet()
                                                     }, modifier = Modifier.weight(1f)) { Text("Enable selected") }
                                                     OutlinedButton(onClick = {
-                                                        ignoredPackages = ignoredPackages + selectedPackages
-                                                        prefs.edit().putStringSet("ignored_packages", ignoredPackages).apply()
+                                                        saveIgnored(ignoredPackages + selectedPackages, selectedPackages)
                                                         refreshOverlay()
                                                         selectedPackages = emptySet()
                                                     }, modifier = Modifier.weight(1f)) { Text("Disable selected") }
@@ -920,13 +988,13 @@ class MainActivity : ComponentActivity() {
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(onClick = {
-                                                    ignoredPackages = emptySet()
-                                                    prefs.edit().putStringSet("ignored_packages", emptySet()).apply()
+                                                    saveIgnored(emptySet(), ignoredPackages)
                                                     refreshOverlay()
                                                 }, enabled = appsLoaded, modifier = Modifier.weight(1f)) { Text("Enable all") }
                                                 OutlinedButton(onClick = {
-                                                    ignoredPackages = installedApps.map { it.first }.toSet()
-                                                    prefs.edit().putStringSet("ignored_packages", ignoredPackages).putBoolean("has_signal", false).apply()
+                                                    val everyApp = installedApps.map { it.first }.toSet()
+                                                    saveIgnored(everyApp, everyApp)
+                                                    prefs.edit().putBoolean("has_signal", false).apply()
                                                     refreshOverlay()
                                                 }, enabled = appsLoaded, modifier = Modifier.weight(1f)) { Text("Disable all") }
                                             }
@@ -971,8 +1039,7 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                                 if (!multiSelectApps) Switch(checked = appPackage !in ignoredPackages, onCheckedChange = { enabled ->
-                                                    ignoredPackages = if (enabled) ignoredPackages - appPackage else ignoredPackages + appPackage
-                                                    prefs.edit().putStringSet("ignored_packages", ignoredPackages).apply()
+                                                    saveIgnored(if (enabled) ignoredPackages - appPackage else ignoredPackages + appPackage, setOf(appPackage))
                                                     if (!enabled && prefs.getString("signal_package", null) == appPackage) prefs.edit().putBoolean("has_signal", false).apply()
                                                     refreshOverlay()
                                                 })
@@ -1147,8 +1214,7 @@ class MainActivity : ComponentActivity() {
                                                     checked = packageName !in ignoredPackages,
                                                     onCheckedChange = { track ->
                                                         val updated = if (track) ignoredPackages - packageName else ignoredPackages + packageName
-                                                        ignoredPackages = updated
-                                                        prefs.edit().putStringSet("ignored_packages", updated).apply()
+                                                        saveIgnored(updated, setOf(packageName))
                                                         refreshOverlay()
                                                         if (!track && prefs.getString("signal_package", null) == packageName) {
                                                             prefs.edit().putBoolean("has_signal", false).apply()
@@ -1168,12 +1234,6 @@ class MainActivity : ComponentActivity() {
                             when (settingsPage) {
                                 SettingsPage.MAIN -> {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            "Make PBar your own",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
-                                        )
                                         ListItem(
                                             headlineContent = { Text("Appearance") },
                                             supportingContent = { Text("Progress bar style and layout") },

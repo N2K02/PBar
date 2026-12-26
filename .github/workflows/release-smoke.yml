@@ -1,0 +1,67 @@
+name: Release build smoke test
+# PR APKs are debug builds. This proves the R8 release build before a merge publishes it:
+# it updates the current stable APK in place on an emulator, opens every page and checks for crashes.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.0'
+      - name: Build the minified release APK
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: gradle --no-daemon :app:assembleRelease -PappVersion=9.9 -PappVersionCode=900000000
+      - name: Give the stable and the new APK one throwaway key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          smoke="$RUNNER_TEMP/smoke"; mkdir -p "$smoke/stable"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$smoke/stable"
+          keytool -genkeypair -keystore "$smoke/test.jks" -storepass throwaway -keypass throwaway \
+            -alias test -keyalg RSA -validity 30 -dname "CN=smoke test"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          sign() { "$BT/apksigner" sign --ks "$smoke/test.jks" --ks-pass pass:throwaway --out "$2" "$1"; }
+          sign "$(ls "$smoke"/stable/*.apk | head -1)" "$smoke/old.apk"
+          sign app/build/outputs/apk/release/app-release-unsigned.apk "$smoke/new.apk"
+          ls -l "$smoke"/*.apk
+      - name: Enable KVM access for the hosted emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update in place and use the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: python3 .github/scripts/release_smoke.py .github/release-smoke.json "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" "$RUNNER_TEMP/smoke/screens"
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-smoke-screens
+          path: ${{ runner.temp }}/smoke/screens/*.png

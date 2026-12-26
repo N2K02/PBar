@@ -26,6 +26,9 @@ class ProgressNotificationListener : NotificationListenerService() {
     private val registeredControllers = mutableMapOf<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private var lastActiveTokens: Set<MediaSession.Token> = emptySet()
     private val notificationControllers = mutableMapOf<String, MediaController>()
+    /** Keys of notifications that show running progress now, and the pace of each. */
+    private val activeProgress = mutableSetOf<String>()
+    private val etas = mutableMapOf<String, ProgressEta>()
     // The overlay lives here because Android binds and restarts this service itself.
     private var overlayController: OverlayController? = null
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -123,6 +126,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         }
         registeredControllers.clear()
         notificationControllers.clear()
+        activeProgress.clear()
+        etas.clear()
         lastActiveTokens = emptySet()
         timerPackage = ""
         if (::mediaSessions.isInitialized)
@@ -168,7 +173,7 @@ class ProgressNotificationListener : NotificationListenerService() {
             sessionSetupError = "listener setup: " + error.javaClass.simpleName + ": " + (error.message ?: "no details")
         }
         runCatching {
-            activeNotifications?.forEach(::consume)
+            postedNotifications().forEach(::consume)
         }
         // Always run a first query, even if registering the change listener failed above.
         refreshMediaSessions(currentMediaControllers())
@@ -236,7 +241,7 @@ class ProgressNotificationListener : NotificationListenerService() {
 
     /** Lists the media/progress notifications currently posted, so lookups can be checked by eye. */
     private fun notificationProbe(): String = runCatching {
-        activeNotifications.orEmpty()
+        postedNotifications()
             .filter { !isIgnoredPackage(it.packageName) && (isMediaNotification(it) || isIndicatorNotification(it)) }
             .take(6)
             .joinToString("\n") { sbn ->
@@ -293,7 +298,7 @@ class ProgressNotificationListener : NotificationListenerService() {
         // media session often remains registered for a long time after playback stops.
         val playingCandidates = controllers.filter { controller ->
             prefs.getBoolean("show_for_media", true) &&
-                !isIgnoredPackage(controller.packageName) && when (controller.playbackState?.state) {
+                (!isIgnoredPackage(controller.packageName) || discoverPlayer(controller, prefs)) && when (controller.playbackState?.state) {
                 PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING,
                 PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING -> true
                 else -> false
@@ -333,6 +338,8 @@ class ProgressNotificationListener : NotificationListenerService() {
                 .putLong("signal_raw_position", position.coerceAtLeast(0L))
                 .putLong("signal_anchor_elapsed", state?.lastPositionUpdateTime?.takeIf { it > 0L } ?: 0L)
                 .putInt("signal_color", 0)
+                .putString("signal_key", "")
+                .putLong("signal_ends_elapsed", 0L)
                 .putString("signal_package", playing.packageName)
                 .putString("signal_title", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: playing.packageName)
                 .putString("signal_text", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty())
@@ -347,29 +354,27 @@ class ProgressNotificationListener : NotificationListenerService() {
                     controller.playbackState?.state == PlaybackState.STATE_STOPPED ||
                     controller.playbackState?.state == PlaybackState.STATE_NONE
             }.map { it.packageName }.toSet()
-            val remainingSignals = activeNotifications.orEmpty().filter { notification ->
+            val remainingSignals = postedNotifications().filter { notification ->
                 !isIgnoredPackage(notification.packageName) &&
                     notification.packageName !in pausedMediaPackages &&
                     !isMediaNotification(notification) &&
                     isIndicatorNotification(notification)
             }
-            if (remainingSignals.isNotEmpty()) {
-                remainingSignals.forEach(::consume)
-            } else {
-                prefs.edit()
-                    .putBoolean("has_signal", false)
-                    .putBoolean("signal_media", false)
-                    .putBoolean("signal_playing", false)
-                    .putBoolean("signal_indeterminate", false)
-                    .putBoolean("signal_timer", false)
-                    .putBoolean("signal_download", false)
-                    .putInt("signal_progress", 0)
-                    .putLong("signal_duration", 0L)
-                    .putLong("signal_position", 0L)
-                    .apply()
-                sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
-            }
+            // Playback has stopped, so the media signal may give way to a download or timer.
+            if (remainingSignals.isEmpty() || prefs.getBoolean("signal_media", false)) clearSignal(prefs)
+            remainingSignals.forEach(::consume)
         }
+    }
+
+    /** A song or episode in an app that PBar ignored by default; short clips and calls don't count. */
+    private fun discoverPlayer(controller: MediaController, prefs: android.content.SharedPreferences): Boolean {
+        val source = controller.packageName
+        if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) return false
+        if (source !in prefs.getStringSet("ignored_by_default", emptySet()).orEmpty()) return false
+        val metadata = controller.metadata ?: return false
+        val named = !metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()
+        val duration = metadata.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION)
+        return named && duration >= 60_000L && discover(source, prefs)
     }
 
     private fun unregisterRefreshReceiver() {
@@ -410,27 +415,21 @@ class ProgressNotificationListener : NotificationListenerService() {
         }
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
         if (isIgnoredPackage(sbn.packageName)) {
-            if (prefs.getString("signal_package", null) == sbn.packageName) {
-                prefs.edit().putBoolean("has_signal", false).putBoolean("signal_timer", false).apply()
-                sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
+            val realWork = !isMediaNotification(sbn) && (isGoogleTimerNotification(sbn) ||
+                (sbn.isOngoing && (sbn.notification?.extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0) > 0))
+            if (!realWork || !discover(sbn.packageName, prefs)) {
+                if (prefs.getBoolean("has_signal", false) &&
+                    prefs.getString("signal_package", null) == sbn.packageName) clearSignal(prefs)
+                return
             }
-            return
         }
         val n = sbn.notification ?: return
         val extras = n.extras ?: return
-        val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
-        val rawProgress = extras.getInt(Notification.EXTRA_PROGRESS, 0)
-        val indeterminateFromSource = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        val category = n.category.orEmpty()
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        val template = extras.getString("android.template").orEmpty()
-        val media = category == Notification.CATEGORY_TRANSPORT ||
-            extras.containsKey("android.mediaSession") ||
-            template.contains("MediaStyle", true)
         // Media notification refreshes often carry no playback position. Let the
         // MediaSession path own the progress value instead of resetting it to 0.
-        if (media) {
+        if (isMediaNotification(sbn)) {
             if (!prefs.getBoolean("show_for_media", true)) return
             if (::mediaSessions.isInitialized) {
                 refreshMediaSessions(currentMediaControllers())
@@ -438,71 +437,146 @@ class ProgressNotificationListener : NotificationListenerService() {
             // A media-style notification alone is not proof of playback. Only the
             // active MediaSession path may show a media bar; otherwise clear a stale
             // signal for this app and wait for an actual playing session.
-            val current = getSharedPreferences("pbar", MODE_PRIVATE)
-            if (current.getString("signal_package", null) == sbn.packageName &&
-                current.getBoolean("signal_media", false) &&
-                !current.getBoolean("signal_playing", false)) {
-                current.edit()
-                    .putBoolean("has_signal", false)
-                    .putBoolean("signal_media", false)
-                    .putBoolean("signal_indeterminate", false)
-                    .putInt("signal_progress", 0)
-                    .putLong("signal_duration", 0L)
-                    .putLong("signal_position", 0L)
-                    .apply()
-                sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
-            }
+            if (prefs.getString("signal_package", null) == sbn.packageName &&
+                prefs.getBoolean("signal_media", false) &&
+                !prefs.getBoolean("signal_playing", false)) clearSignal(prefs)
             return
         }
         val timer = isGoogleTimerNotification(sbn)
         if (!timer && prefs.getBoolean("signal_timer", false) && prefs.getString("signal_package", null) == sbn.packageName) {
             stopTimerTicker()
-            prefs.edit().putBoolean("has_signal", false).putBoolean("signal_timer", false).apply()
-            sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
+            clearSignal(prefs)
         }
-        if (media && !prefs.getBoolean("show_for_media", true)) return
-        if (timer && !prefs.getBoolean("show_for_timers", true)) return
-        if (!timer && !media && !prefs.getBoolean("show_for_downloads", true)) return
+        if (!prefs.getBoolean(if (timer) "show_for_timers" else "show_for_downloads", true)) return
 
-        val parsedPercent = parsePercentage(extras)
         val timerDurations = parseGoogleTimerDurations(sbn)
-        val timerProgress = timerDurations?.let { (remaining, total) ->
-            if (total > 0L) (((total - remaining).coerceIn(0L, total) * 100L) / total).toInt() else null
+        val progress = readProgress(sbn)
+        if (progress == null) {
+            // "Download complete" often replaces the running notification under the same key.
+            finishProgress(sbn.key, sbn.packageName, prefs)
+            return
         }
-        val hasNativeProgress = max > 0
-        val hasParsedProgress = parsedPercent != null
-        val hasTimerProgress = timerProgress != null
-        val hasProgress = hasNativeProgress || hasParsedProgress || hasTimerProgress || indeterminateFromSource
-        if (!hasProgress && !media && !timer) return
+        activeProgress.add(sbn.key)
+        val now = SystemClock.elapsedRealtime()
+        val eta = if (timer || progress.indeterminate) null else etas.getOrPut(sbn.key) {
+            ProgressEta(prefs.getFloat("pace_" + sbn.packageName, 0f).toDouble().takeIf { it > 0.0 })
+        }
+        eta?.add(now, progress.percent)
+        if (!SignalChoice.mayShow(currentSignal(prefs), sbn.key, timer)) return
 
-        val percent = when {
-            hasNativeProgress -> ((rawProgress.toFloat() / max) * 100).toInt().coerceIn(0, 100)
-            hasParsedProgress -> parsedPercent!!.coerceIn(0, 100)
-            hasTimerProgress -> timerProgress!!.coerceIn(0, 100)
-            else -> 0
-        }
-        val indeterminate = when {
-            hasNativeProgress || hasParsedProgress || hasTimerProgress -> false
-            timer || indeterminateFromSource -> true
-            else -> false
-        }
+        // Apps repeat the same notification many times a second; an unchanged one needs no work.
+        val unchanged = !timer && prefs.getBoolean("has_signal", false) &&
+            prefs.getString("signal_key", null) == sbn.key &&
+            prefs.getInt("signal_progress", -1) == progress.percent &&
+            prefs.getBoolean("signal_indeterminate", false) == progress.indeterminate &&
+            prefs.getString("signal_title", null) == title.ifBlank { sbn.packageName } &&
+            prefs.getInt("signal_color", 0) == n.color
+        if (unchanged) return
         prefs.edit()
             .putBoolean("has_signal", true)
-            .putBoolean("signal_media", media && !hasProgress && !timer)
+            .putBoolean("signal_media", false)
+            .putBoolean("signal_playing", false)
             .putBoolean("signal_timer", timer)
-            .putBoolean("signal_download", !media && !timer && hasProgress)
-            .putBoolean("signal_indeterminate", indeterminate)
-            .putInt("signal_progress", percent)
+            .putBoolean("signal_download", !timer)
+            .putBoolean("signal_indeterminate", progress.indeterminate)
+            .putInt("signal_progress", progress.percent)
             .putInt("signal_color", n.color)
+            .putString("signal_key", sbn.key)
             .putString("signal_package", sbn.packageName)
             .putString("signal_title", title.ifBlank { sbn.packageName })
             .putString("signal_text", text)
+            .putLong("signal_ends_elapsed", eta?.remainingMs(now)?.let { now + it } ?: 0L)
             .putLong("signal_updated", System.currentTimeMillis())
             .apply()
         sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
         if (timer && timerDurations != null) startTimerTicker(sbn.packageName, timerDurations.first, timerDurations.second)
         else if (timer) stopTimerTicker()
     }
+
+    private fun currentSignal(prefs: android.content.SharedPreferences): CurrentSignal? {
+        if (!prefs.getBoolean("has_signal", false)) return null
+        val key = prefs.getString("signal_key", null).orEmpty()
+        return CurrentSignal(
+            key = key,
+            playingMedia = prefs.getBoolean("signal_media", false) && prefs.getBoolean("signal_playing", false),
+            timer = prefs.getBoolean("signal_timer", false),
+            live = key in activeProgress,
+        )
+    }
+
+    private fun clearSignal(prefs: android.content.SharedPreferences) {
+        prefs.edit()
+            .putBoolean("has_signal", false)
+            .putBoolean("signal_media", false)
+            .putBoolean("signal_playing", false)
+            .putBoolean("signal_indeterminate", false)
+            .putBoolean("signal_timer", false)
+            .putBoolean("signal_download", false)
+            .putInt("signal_progress", 0)
+            .putLong("signal_duration", 0L)
+            .putLong("signal_position", 0L)
+            .putLong("signal_ends_elapsed", 0L)
+            .putString("signal_key", "")
+            .apply()
+        sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
+    }
+
+    /** Remembers the pace of a followed download, and frees the bar if it was showing this one. */
+    private fun finishProgress(key: String, source: String, prefs: android.content.SharedPreferences) {
+        etas.remove(key)?.observedMsPerPercent()?.let { observed ->
+            val name = "pace_$source"
+            val previous = prefs.getFloat(name, 0f).toDouble().takeIf { it > 0.0 }
+            prefs.edit().putFloat(name, ProgressEta.learn(previous, observed).toFloat()).apply()
+        }
+        activeProgress.remove(key)
+        if (key.isNotEmpty() && prefs.getBoolean("has_signal", false) &&
+            !prefs.getBoolean("signal_media", false) && prefs.getString("signal_key", null) == key) {
+            clearSignal(prefs)
+            // Another download or timer may still be running.
+            requestRefresh()
+        }
+    }
+
+    /** An ignored app that shows real progress: follow it, suggest it on Home, or leave it. */
+    private fun discover(source: String, prefs: android.content.SharedPreferences): Boolean {
+        val byDefault = prefs.getStringSet("ignored_by_default", emptySet()).orEmpty()
+        val action = AppDiscovery.decide(
+            source, byDefault, prefs.getStringSet("dismissed_packages", emptySet()).orEmpty(),
+            prefs.getBoolean("auto_track_apps", true),
+        )
+        when (action) {
+            AppDiscovery.Action.TRACK -> prefs.edit()
+                .putStringSet("ignored_packages", prefs.getStringSet("ignored_packages", emptySet()).orEmpty() - source)
+                .putStringSet("ignored_by_default", byDefault - source)
+                .apply()
+            AppDiscovery.Action.SUGGEST -> {
+                val suggested = prefs.getStringSet("suggested_packages", emptySet()).orEmpty()
+                if (source !in suggested) prefs.edit().putStringSet("suggested_packages", suggested + source).apply()
+            }
+            AppDiscovery.Action.NOTHING -> Unit
+        }
+        return action == AppDiscovery.Action.TRACK
+    }
+
+    private fun readProgress(sbn: StatusBarNotification): ReadProgress? {
+        val notification = sbn.notification ?: return null
+        val extras = notification.extras ?: return null
+        val timer = isGoogleTimerNotification(sbn)
+        return ProgressRules.read(
+            max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0),
+            progress = extras.getInt(Notification.EXTRA_PROGRESS, 0),
+            indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
+            ongoing = sbn.isOngoing,
+            progressCategory = notification.category == Notification.CATEGORY_PROGRESS,
+            textPercent = ProgressRules.percentIn(texts(extras)),
+            timer = timer,
+            timerPercent = if (timer) parseGoogleTimerProgress(sbn) else null,
+        )
+    }
+
+    /** Reading the posted notifications fails while Android is unbinding the listener. */
+    private fun postedNotifications(): List<StatusBarNotification> =
+        runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
 
     private fun startTimerTicker(sourcePackage: String, remainingMs: Long, totalMs: Long) {
         timerHandler.removeCallbacks(timerTicker)
@@ -535,17 +609,10 @@ class ProgressNotificationListener : NotificationListenerService() {
         timerStartElapsed = 0L
     }
 
-    private fun parsePercentage(extras: android.os.Bundle): Int? {
-        val candidates = mutableListOf<String>()
-        listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT).forEach { key ->
-            extras.getCharSequence(key)?.toString()?.let(candidates::add)
-        }
-        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { candidates.add(it.toString()) }
-        val regex = Regex("""(?:^|\D)(100|[1-9]?\d)\s*%""")
-        return candidates.firstNotNullOfOrNull { value ->
-            regex.find(value)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        }
-    }
+    private fun texts(extras: android.os.Bundle): List<String> =
+        listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT)
+            .mapNotNull { extras.getCharSequence(it)?.toString() } +
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().map { it.toString() }
 
     private fun isGoogleTimerNotification(sbn: StatusBarNotification): Boolean {
         if (sbn.packageName != "com.google.android.deskclock") return false
@@ -581,6 +648,9 @@ class ProgressNotificationListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         notificationControllers.remove(sbn.key)
         if (isGoogleTimerNotification(sbn)) stopTimerTicker()
+        val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
+        finishProgress(sbn.key, sbn.packageName, prefs)
+        if (isQuitRequested()) return
 
         // Notification lifetimes and MediaSession lifetimes are not identical. Some
         // players replace/remove their media notification while playback continues.
@@ -592,20 +662,16 @@ class ProgressNotificationListener : NotificationListenerService() {
         // Media notifications are handled exclusively through MediaSession state.
         // Re-consuming them here would call refreshMediaSessions recursively and can
         // cause a stack overflow when a stale media notification remains posted.
-        val remaining = activeNotifications.orEmpty().filter {
+        val remaining = postedNotifications().filter {
             !isIgnoredPackage(it.packageName) &&
                 !isMediaNotification(it) &&
                 isIndicatorNotification(it)
         }
-        val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
         if (remaining.isEmpty()) {
             // refreshMediaSessions already clears stale media sessions. If it left a
             // media signal, that signal is still backed by an active session; retain it.
             val activeMediaSignal = prefs.getBoolean("has_signal", false) && prefs.getBoolean("signal_media", false)
-            if (!activeMediaSignal) {
-                prefs.edit().putBoolean("has_signal", false).putInt("signal_progress", 0).putBoolean("signal_media", false).putBoolean("signal_timer", false).putBoolean("signal_download", false).apply()
-                sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
-            }
+            if (!activeMediaSignal && prefs.getBoolean("has_signal", false)) clearSignal(prefs)
         } else {
             remaining.forEach(::consume)
         }
@@ -634,15 +700,11 @@ class ProgressNotificationListener : NotificationListenerService() {
     }
 
     private fun isIndicatorNotification(sbn: StatusBarNotification): Boolean {
-        val notification = sbn.notification ?: return false
-        val extras = notification.extras ?: return false
-        val hasProgress = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) ||
-            extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0 ||
-            parsePercentage(extras) != null || parseGoogleTimerProgress(sbn) != null
+        val hasProgress = readProgress(sbn) != null
         val media = isMediaNotification(sbn)
         val timer = isGoogleTimerNotification(sbn)
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
-        return (hasProgress && prefs.getBoolean("show_for_downloads", true)) ||
+        return (hasProgress && !timer && prefs.getBoolean("show_for_downloads", true)) ||
             (media && prefs.getBoolean("show_for_media", true)) ||
             (timer && prefs.getBoolean("show_for_timers", true))
     }

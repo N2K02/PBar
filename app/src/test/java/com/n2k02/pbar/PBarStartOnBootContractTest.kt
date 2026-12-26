@@ -14,6 +14,9 @@ class PBarStartOnBootContractTest {
         assertTrue(receiver.contains("getBoolean(\"start_on_boot\", true)"))
         assertTrue(receiver.contains("PBarForegroundService.hasNotificationListenerAccess(context)"))
         assertTrue(receiver.contains("Settings.canDrawOverlays(context)"))
+        // Quit stays Quit through an app update, and startup off also stops the rebound listener.
+        assertTrue(receiver.contains("Intent.ACTION_MY_PACKAGE_REPLACED -> if (prefs.getBoolean(\"quit_requested\", false)) return"))
+        assertTrue(receiver.contains("ProgressNotificationListener.ACTION_QUIT"))
         assertTrue(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"))
         assertTrue(activity.contains("SettingsPage.STARTUP"))
         assertTrue(activity.contains("putBoolean(\"start_on_boot\", value)"))

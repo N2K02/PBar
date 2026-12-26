@@ -1,0 +1,16 @@
+{
+  "package": "com.n2k02.pbar",
+  "setup": [
+    "appops set com.n2k02.pbar SYSTEM_ALERT_WINDOW allow",
+    "cmd notification allow_listener com.n2k02.pbar/com.n2k02.pbar.ProgressNotificationListener"
+  ],
+  "pages": [
+    {"name": "Home", "tap": ["Home"], "expect": ["PBar runs automatically", "Live status", "LISTENER CONNECTED"]},
+    {"name": "Settings", "tap": ["Settings"], "expect": ["Appearance", "Start on boot"]},
+    {"name": "Appearance", "tap": ["Appearance"], "expect": ["Live preview"], "back": 1},
+    {"name": "Apps", "tap": ["Apps"], "expect": ["Find apps automatically"], "back": 1},
+    {"name": "Startup", "tap": ["Start on boot"], "back": 1},
+    {"name": "Permissions", "tap": ["Permissions"], "expect": ["Notification access"], "back": 1},
+    {"name": "Updates", "tap": ["About & updates"], "back": 1}
+  ]
+}
