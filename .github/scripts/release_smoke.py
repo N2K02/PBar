@@ -74,7 +74,11 @@ def wait_for(label, scroll=False):
         node = find(label)
         if node is not None:
             return node
-        if scroll and attempt >= 1:
+        if any((n.get("text") or "").endswith("isn't responding") for n in nodes()):
+            assert_healthy("dialog about another app")
+            shell("input keyevent BACK")
+            launch(3)
+        elif scroll and attempt >= 1:
             width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
             shell(f"input swipe {width // 2} {height * 7 // 10} {width // 2} {height * 4 // 10} 300")
         time.sleep(1.5)
@@ -113,6 +117,9 @@ def install(apk, *flags):
 
 
 adb("wait-for-device")
+# A slow emulator can report its own launcher as not responding and cover the app with a dialog.
+# Faults of the tested app are read from the logs, so hiding dialogs hides none of them.
+shell("settings put global hide_error_dialogs 1")
 shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
 adb("logcat", "-c", check=False)
 
