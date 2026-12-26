@@ -30,7 +30,7 @@ jobs:
       - name: Build the minified release APK
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
-        run: gradle --no-daemon :app:assembleRelease -PappVersion=9.9 -PappVersionCode=900000000
+        run: gradle --no-daemon :app:assembleRelease :probe:assembleDebug -PwithProbe -PappVersion=9.9 -PappVersionCode=900000000
       - name: Give the stable and the new APK one throwaway key
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,7 +58,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: python3 .github/scripts/release_smoke.py .github/release-smoke.json "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" "$RUNNER_TEMP/smoke/screens"
+          script: python3 .github/scripts/release_smoke.py .github/release-smoke.json "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" "$RUNNER_TEMP/smoke/screens" probe/build/outputs/apk/debug/probe-debug.apk
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v7

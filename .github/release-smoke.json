@@ -5,12 +5,139 @@
     "cmd notification allow_listener com.n2k02.pbar/com.n2k02.pbar.ProgressNotificationListener"
   ],
   "pages": [
-    {"name": "Home", "tap": ["Home"], "expect": ["PBar runs automatically", "Live status", "LISTENER CONNECTED"]},
-    {"name": "Settings", "tap": ["Settings"], "expect": ["Appearance", "Start on boot"]},
-    {"name": "Appearance", "tap": ["Appearance"], "expect": ["Live preview"], "back": 1},
-    {"name": "Apps", "tap": ["Apps"], "expect": ["Find apps automatically"], "back": 1},
-    {"name": "Startup", "tap": ["Start on boot"], "back": 1},
-    {"name": "Permissions", "tap": ["Permissions"], "expect": ["Notification access"], "back": 1},
-    {"name": "Updates", "tap": ["About & updates"], "back": 1}
+    {
+      "name": "Home",
+      "tap": [
+        "Home"
+      ],
+      "expect": [
+        "PBar runs automatically",
+        "Live status",
+        "LISTENER CONNECTED"
+      ]
+    },
+    {
+      "name": "Settings",
+      "tap": [
+        "Settings"
+      ],
+      "expect": [
+        "Appearance",
+        "Start on boot"
+      ]
+    },
+    {
+      "name": "Appearance",
+      "tap": [
+        "Appearance"
+      ],
+      "expect": [
+        "Live preview"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Apps",
+      "tap": [
+        "Apps"
+      ],
+      "expect": [
+        "Find apps automatically"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Startup",
+      "tap": [
+        "Start on boot"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Permissions",
+      "tap": [
+        "Permissions"
+      ],
+      "expect": [
+        "Notification access"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Updates",
+      "tap": [
+        "About & updates"
+      ],
+      "back": 1
+    },
+    {
+      "name": "A download shows its progress",
+      "shell": [
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 42 --es title First"
+      ],
+      "launch": true,
+      "tap": [
+        "Home"
+      ],
+      "contains": [
+        "LIVE",
+        "42%",
+        "First",
+        "Probe"
+      ]
+    },
+    {
+      "name": "An advert with a percentage changes nothing",
+      "shell": [
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 2 --es title Sale --es text 50%"
+      ],
+      "launch": true,
+      "contains": [
+        "42%",
+        "First"
+      ],
+      "absent": [
+        "Sale"
+      ]
+    },
+    {
+      "name": "A second download waits",
+      "shell": [
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 3 --ei percent 10 --es title Second"
+      ],
+      "launch": true,
+      "contains": [
+        "42%",
+        "First"
+      ],
+      "absent": [
+        "Second"
+      ]
+    },
+    {
+      "name": "A finished download hands over",
+      "shell": [
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 1 --es title Finished"
+      ],
+      "launch": true,
+      "contains": [
+        "10%",
+        "Second"
+      ],
+      "absent": [
+        "Finished"
+      ]
+    },
+    {
+      "name": "No progress clears the bar",
+      "shell": [
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 0 "
+      ],
+      "launch": true,
+      "contains": [
+        "IDLE",
+        "No active progress"
+      ]
+    }
   ]
 }

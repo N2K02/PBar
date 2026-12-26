@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
 OUT = Path(sys.argv[4])
+HELPERS = sys.argv[5:]
 OUT.mkdir(parents=True, exist_ok=True)
 PACKAGE = CONFIG["package"]
 
@@ -82,15 +83,29 @@ def wait_for(label, scroll=False):
     raise SystemExit(f"'{label}' is not on the screen. Visible: {seen}")
 
 
+def screen_text():
+    return " | ".join(n.get("text") for n in nodes() if n.get("text"))
+
+
+def wait_for_text(contains, absent, step):
+    text = ""
+    for _ in range(8):
+        text = screen_text()
+        if all(c in text for c in contains) and not any(a in text for a in absent):
+            return
+        time.sleep(1)
+    raise SystemExit(f"{step}: expected {contains}, not {absent}. Visible: {text}")
+
+
 def tap(label):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", wait_for(label, scroll=True).get("bounds")))
     shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
     time.sleep(2)
 
 
-def launch():
+def launch(settle=8):
     shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
-    time.sleep(8)
+    time.sleep(settle)
 
 
 def install(apk, *flags):
@@ -111,6 +126,8 @@ if OLD_APK != "-":
     install(NEW_APK, "-r")
 else:
     install(NEW_APK)
+for helper in HELPERS:
+    install(helper, "-g")
 for command in CONFIG.get("setup", []):
     shell(command, check=False)
 
@@ -120,10 +137,17 @@ assert_healthy("release build starts after the update")
 screenshot("01-start")
 
 for number, path in enumerate(CONFIG["pages"], start=2):
-    for label in path["tap"]:
+    for command in path.get("shell", []):
+        shell(command)
+        time.sleep(1)
+    if path.get("launch"):
+        launch(2)
+    for label in path.get("tap", []):
         tap(label)
     for label in path.get("expect", []):
         wait_for(label, scroll=True)
+    if "contains" in path or "absent" in path:
+        wait_for_text(path.get("contains", []), path.get("absent", []), path["name"])
     screenshot(f"{number:02d}-{re.sub('[^a-z0-9]+', '-', path['name'].lower())}")
     assert_healthy(path["name"])
     for _ in range(path.get("back", 0)):

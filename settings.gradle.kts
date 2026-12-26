@@ -16,3 +16,5 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 } }
 rootProject.name = "PBar"
 include(":app")
+// Emulator tests only: a tiny app that posts the notifications PBar has to follow.
+if (providers.gradleProperty("withProbe").isPresent) include(":probe")
