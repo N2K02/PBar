@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
         var signalTitle by remember { mutableStateOf("") }
         var signalText by remember { mutableStateOf("") }
         var signalSource by remember { mutableStateOf("") }
+        var signalAge by remember { mutableStateOf("") }
         var signalEndsAt by remember { mutableLongStateOf(0L) }
         var suggested by remember { mutableStateOf<Pair<String, String>?>(null) }
         fun appLabel(pkg: String): String = runCatching {
@@ -295,6 +296,7 @@ class MainActivity : ComponentActivity() {
             signalDuration = prefs.getLong("signal_duration", 0L)
             signalPosition = prefs.getLong("signal_position", 0L)
             signalUpdated = prefs.getLong("signal_updated", 0L)
+            signalAge = TimeText.ago(System.currentTimeMillis() - signalUpdated)
             diagnosticSessionCount = prefs.getInt("diagnostic_session_count", 0)
             diagnosticSessionSummary = prefs.getString("diagnostic_session_summary", "Waiting for media-session check").orEmpty()
             diagnosticListenerConnected = prefs.getBoolean("diagnostic_listener_connected", false)
@@ -603,7 +605,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     if (signalUpdated > 0L) {
                                         PBarStatusBadge(
-                                            TimeText.ago(System.currentTimeMillis() - signalUpdated),
+                                            signalAge,
                                             MaterialTheme.colorScheme.surfaceVariant,
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         )
