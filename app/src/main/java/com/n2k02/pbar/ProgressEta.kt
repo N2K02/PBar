@@ -62,6 +62,16 @@ internal object TimeText {
         }
     }
 
+    /** Whole minutes: a count of seconds would redraw Home, and speak up in TalkBack, all the time. */
+    fun ago(ms: Long): String {
+        val minutes = (ms / 60_000L).coerceAtLeast(0L)
+        return when {
+            minutes < 1L -> "UPDATED JUST NOW"
+            minutes < 60L -> "UPDATED $minutes MIN AGO"
+            else -> "UPDATED ${minutes / 60} H AGO"
+        }
+    }
+
     /** "3:07", "1:02:45". */
     fun clock(ms: Long): String {
         val seconds = (ms / 1000L).coerceAtLeast(0L)

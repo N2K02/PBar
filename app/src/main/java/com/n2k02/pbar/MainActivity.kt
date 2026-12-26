@@ -603,7 +603,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     if (signalUpdated > 0L) {
                                         PBarStatusBadge(
-                                            "LAST UPDATE · " + ((System.currentTimeMillis() - signalUpdated).coerceAtLeast(0L) / 1000L) + "s ago",
+                                            TimeText.ago(System.currentTimeMillis() - signalUpdated),
                                             MaterialTheme.colorScheme.surfaceVariant,
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -828,17 +828,6 @@ class MainActivity : ComponentActivity() {
                                                 .setPackage(this@MainActivity.packageName))
                                         }) { Text("Reset tracking") }
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Find apps automatically", style = MaterialTheme.typography.titleSmall)
-                                            Text("Follows an app once it shows real progress. Apps you switched off are only suggested on Home.",
-                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Switch(checked = autoTrack, onCheckedChange = {
-                                            autoTrack = it
-                                            prefs.edit().putBoolean("auto_track_apps", it).apply()
-                                        })
-                                    }
                                     listOf(
                                         Triple("Downloads and transfers", "Read notification progress when apps expose it.", showForDownloads),
                                         Triple("Music and media", "Track supported playback sessions.", showForMedia),
@@ -931,6 +920,17 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                             Text("Choose apps to track. Tap one to customize.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text("Find apps automatically", style = MaterialTheme.typography.titleSmall)
+                                                    Text("Follows an app once it shows real progress. Apps you switched off are only suggested on Home.",
+                                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Switch(checked = autoTrack, onCheckedChange = {
+                                                    autoTrack = it
+                                                    prefs.edit().putBoolean("auto_track_apps", it).apply()
+                                                })
+                                            }
                                             Button(onClick = {
                                                 knownPackages = prefs.getStringSet("known_packages", emptySet())?.toSet() ?: emptySet()
                                                 ignoredPackages = prefs.getStringSet("ignored_packages", emptySet())?.toSet() ?: emptySet()
