@@ -23,16 +23,26 @@ class ProgressFramePacerTest {
 
     @Test fun longMediaUsesFarFewerDrawsWithoutSkippingMoreThanPixelStep() {
         val result = delay(playing = true, duration = 240000L)!!
-        assertTrue(result in 34L..250L)
-        assertTrue(result <= 240000L / 1080L)
+        // One draw for each pixel the bar moves, never fewer.
+        assertEquals(240000L / 1080L, result)
         assertEquals(33L, delay(playing = true, duration = 15000L))
         val fast = delay(playing = true, duration = 240000L, speed = 2f)!!
         assertTrue(fast < result)
     }
 
+    @Test fun onlyVisibleCorrectionsAreEased() {
+        // A pixel is 180 ms of a 194-second song on 1,080 pixels.
+        assertEquals(0f, ProgressFramePacer.easedCorrectionMs(40f, 194_400L, 1080), 0f)
+        assertEquals(0f, ProgressFramePacer.easedCorrectionMs(-179f, 194_400L, 1080), 0f)
+        assertEquals(400f, ProgressFramePacer.easedCorrectionMs(400f, 194_400L, 1080), 0f)
+        assertEquals(-400f, ProgressFramePacer.easedCorrectionMs(-400f, 194_400L, 1080), 0f)
+        assertEquals("a seek snaps", 0f, ProgressFramePacer.easedCorrectionMs(1501f, 194_400L, 1080), 0f)
+        assertEquals("not laid out yet", 0f, ProgressFramePacer.easedCorrectionMs(500f, 194_400L, 0), 0f)
+    }
+
     @Test fun timerAndMissingAnimationStopOrBoundPacing() {
-        assertTrue(delay(timer = true, timerDuration = 3600000L)!! <= 250L)
-        assertEquals(250L, delay(timer = true, timerDuration = 3600000L))
+        assertEquals(1000L, delay(timer = true, timerDuration = 3600000L))
+        assertEquals(1000L, delay(playing = true, duration = 7200000L))
         assertNull(delay())
         assertNull(delay(playing = false, duration = 200000L))
         assertNull(delay(playing = true, duration = 0L))

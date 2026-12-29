@@ -5,9 +5,18 @@ import kotlin.math.abs
 /**
  * Avoid repainting a thin bar more often than its visible pixel can change.
  * Indeterminate and demo animations retain the original smooth 30 fps cap.
- * All delays are bounded so a long media item still receives fresh frames.
+ * A long item moves less than a pixel per second, so its bar is drawn once a second.
  */
 internal object ProgressFramePacer {
+    /**
+     * Players repeat their position with small differences, often every second. Easing one takes
+     * 650 ms at 30 fps, so ease only what moves the bar by a pixel or more. Real seeks snap.
+     */
+    fun easedCorrectionMs(deltaMs: Float, durationMs: Long, pixelLength: Int): Float {
+        val onePixelMs = durationMs.toFloat() / pixelLength.coerceAtLeast(1)
+        return if (abs(deltaMs) >= onePixelMs && abs(deltaMs) <= 1500f) deltaMs else 0f
+    }
+
     fun nextDelayMs(
         demo: Boolean, indeterminate: Boolean,
         mediaPlaying: Boolean, mediaDurationMs: Long, mediaSpeed: Float,
@@ -21,9 +30,9 @@ internal object ProgressFramePacer {
             timerActive && timerDurationMs > 0L -> timerDurationMs.toDouble()
             else -> return null
         }
-        // Two updates per display pixel, capped to 30fps for short progress and
-        // at least one refresh every 250ms for long progress.
-        return (fullDuration / pixelLength.coerceAtLeast(1) / 2.0)
-            .toLong().coerceIn(33L, 250L)
+        // One update per display pixel: a second draw inside the same pixel shows nothing new.
+        // Capped to 30fps for short progress and at least one draw a second for long progress.
+        return (fullDuration / pixelLength.coerceAtLeast(1))
+            .toLong().coerceIn(33L, 1000L)
     }
 }

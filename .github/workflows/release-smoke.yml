@@ -58,7 +58,9 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: python3 .github/scripts/release_smoke.py .github/release-smoke.json "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" "$RUNNER_TEMP/smoke/screens" probe/build/outputs/apk/debug/probe-debug.apk
+          script: |
+            python3 .github/scripts/release_smoke.py .github/release-smoke.json "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" "$RUNNER_TEMP/smoke/screens" probe/build/outputs/apk/debug/probe-debug.apk
+            python3 .github/scripts/background_work.py "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" probe/build/outputs/apk/debug/probe-debug.apk
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v7

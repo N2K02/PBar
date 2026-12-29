@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -332,10 +333,20 @@ class MainActivity : ComponentActivity() {
             recheckSignalStatus()
         }
         // Keep the Home status live while it is showing instead of a one-time snapshot.
+        // It stops with the app off screen; the listener then stops collecting details as well.
         LaunchedEffect(tab) {
-            while (tab == Tab.HOME) {
-                refreshSignalStatus()
-                kotlinx.coroutines.delay(1000)
+            if (tab != Tab.HOME) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ProgressNotificationListener.homeVisible = true
+                sendBroadcast(Intent(ProgressNotificationListener.ACTION_REFRESH).setPackage(packageName))
+                try {
+                    while (true) {
+                        refreshSignalStatus()
+                        kotlinx.coroutines.delay(1000)
+                    }
+                } finally {
+                    ProgressNotificationListener.homeVisible = false
+                }
             }
         }
 
