@@ -99,8 +99,9 @@ if "Night song" not in text or "Probe artist" not in text:
 print("ok: a song that started with the screen off is shown when it comes back")
 if PACKAGE in adb("logcat", "-b", "crash", "-d", check=False):
     raise SystemExit("::error::PBar crashed")
-if new[1] > old[1] * 0.6:
-    raise SystemExit("::error::No clear saving with the screen off")
+# Android counts in steps of 10 ms, too coarse to compare the few milliseconds of screen-off work.
+if new[1] > 3:
+    raise SystemExit("::error::PBar keeps working with the screen off")
 if new[0] > old[0] * 0.9:
     raise SystemExit("::error::No saving with the screen on")
 print("Background work check passed")
