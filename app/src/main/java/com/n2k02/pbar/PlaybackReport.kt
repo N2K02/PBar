@@ -20,15 +20,21 @@ internal data class PlaybackReport(
 
     /**
      * Players repeat themselves, some of them several times a second. When the bar is already where
-     * this report would put it, there is nothing to store, tell or draw.
+     * this report would put it, there is nothing to store, tell or draw. [barPixels] is the length of the
+     * bar: in a short clip a quarter of a second is many pixels, so there every small jump counts.
      */
-    fun addsNothingTo(shown: PlaybackReport?, now: Long): Boolean =
+    fun addsNothingTo(shown: PlaybackReport?, now: Long, barPixels: Int): Boolean =
         shown != null && packageName == shown.packageName && song == shown.song && state == shown.state &&
             moving == shown.moving && speed == shown.speed &&
-            abs(positionAt(now) - shown.positionAt(now)) < NOTICEABLE_MS
+            abs(positionAt(now) - shown.positionAt(now)) < noticeableMs(song?.durationMs ?: 0L, barPixels)
 
     companion object {
-        /** About two pixels in a song of three minutes. Measured from what is shown, so it can't add up. */
+        /** Never more than this, also where it is far less than a pixel. */
         const val NOTICEABLE_MS = 250.0
+
+        /** One pixel of the bar. Measured from what is shown, so it can't add up. */
+        fun noticeableMs(durationMs: Long, barPixels: Int): Double =
+            if (durationMs <= 0L) NOTICEABLE_MS
+            else (durationMs.toDouble() / barPixels.coerceAtLeast(1)).coerceAtMost(NOTICEABLE_MS)
     }
 }

@@ -390,7 +390,8 @@ class ProgressNotificationListener : NotificationListenerService() {
 
     /** The bar, or Home while it is open, already says what [report] says. */
     private fun alreadyShown(report: PlaybackReport): Boolean {
-        if (homeVisible || !report.addsNothingTo(shownReport, SystemClock.elapsedRealtime())) return false
+        if (homeVisible ||
+            !report.addsNothingTo(shownReport, SystemClock.elapsedRealtime(), resources.displayMetrics.widthPixels)) return false
         // A download, a timer or a change in the settings can have taken the bar since.
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
         return prefs.getBoolean("has_signal", false) && prefs.getBoolean("signal_media", false) &&

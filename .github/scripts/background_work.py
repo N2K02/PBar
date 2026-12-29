@@ -122,6 +122,12 @@ time.sleep(3)
 place = int(stored("signal_raw_position") or 0)
 if place < 90_000 or not overlay():
     raise SystemExit(f"::error::The bar did not follow a jump to 1:30: {place}")
+play("Short clip", "--ei length 30000 --ei hop 200")
+time.sleep(7)
+place = int(stored("signal_raw_position") or 0)
+if not 3_000 <= place <= 6_000:
+    raise SystemExit(f"::error::A jump of 0.2 s in a clip of 30 s, which is 7 pixels, was not shown: {place}")
+print("ok: a small jump in a short clip is shown")
 play("Chatty song", "--ei at 95000 --ez paused true")
 time.sleep(3)
 if overlay() or stored("has_signal") != "false":
