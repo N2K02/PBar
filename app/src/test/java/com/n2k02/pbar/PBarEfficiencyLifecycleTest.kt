@@ -49,7 +49,7 @@ class PBarEfficiencyLifecycleTest {
     @Test fun progressFramePacingAndFullscreenBroadcastsAreStateDriven() {
         val overlay = source("OverlayController.kt")
         assertTrue(overlay.contains("ProgressFramePacer.nextDelayMs("))
-        assertTrue(overlay.contains("if (nextDelay != null) postInvalidateDelayed(nextDelay)"))
+        assertTrue(overlay.contains("if (nextDelay != null) postDelayed(nextStep, nextDelay)"))
         assertTrue(overlay.contains("animationAllowed &&"))
         val accessibility = source("PBarAccessibilityService.kt")
         assertTrue(accessibility.contains("if (lastReportedFullscreen == value) return"))

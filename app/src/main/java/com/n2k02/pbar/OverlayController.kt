@@ -229,6 +229,13 @@ class OverlayController(private val host: Context) {
         private var rounded = true
         private var emphasiseProgress = true
         private var animationAllowed = true
+        /** The next step of a moving bar. Only one may wait: each draw plans the one after it. */
+        private val nextStep = Runnable { invalidate() }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(nextStep)
+            super.onDetachedFromWindow()
+        }
 
         fun updateFrom(prefs: SharedPreferences) {
             animationAllowed = screenInteractive
@@ -324,6 +331,9 @@ class OverlayController(private val host: Context) {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+            // A player's report draws the bar as well. Without this, every report would leave one more
+            // row of redraws running beside the others, until the bar is drawn in every frame.
+            removeCallbacks(nextStep)
             val displayProgress = currentProgress()
             paint.style = Paint.Style.FILL
             // Keep the inactive track subtle so the coloured, played portion stands out.
@@ -379,7 +389,7 @@ class OverlayController(private val host: Context) {
                     timerActive = timerActive, timerDurationMs = timerDurationMs,
                     pixelLength = maxOf(width, height), correctingPosition = correcting
                 )
-                if (nextDelay != null) postInvalidateDelayed(nextDelay)
+                if (nextDelay != null) postDelayed(nextStep, nextDelay)
             }
         }
     }

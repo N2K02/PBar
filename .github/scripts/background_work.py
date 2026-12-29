@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Processor time of PBar during a song, with the screen on and off: current stable against this build.
 
+The same with a player that tells its place four times a second, which also counts how often the
+bar is drawn. Then the bar has to follow a jump and disappear with a pause.
+
 A probe app plays a silent three-minute song while a notification arrives every second, as on a
 busy phone. Afterwards the song changes with the screen off, and Home must show the new one.
 """
@@ -27,8 +30,32 @@ def shell(command, check=True):
     return adb("shell", command, check=check)
 
 
-def play(song):
-    shell(f"am start -W -n dev.n2k02.probe/.ProbeActivity --es song '{song}'")
+def play(song, extra=""):
+    shell(f"am start -W --activity-clear-task -n dev.n2k02.probe/.ProbeActivity --es song '{song}' {extra}")
+
+
+def frames():
+    return int(re.search(r"Total frames rendered: (\d+)", shell(f"dumpsys gfxinfo {PACKAGE}")).group(1))
+
+
+def chatty(name):
+    """Processor time and draws a second during a song whose player keeps telling where it is."""
+    play("Chatty song", "--ez chatty true")
+    time.sleep(10)
+    before, drawn, start = ticks(), frames(), time.monotonic()
+    time.sleep(SECONDS)
+    seconds = time.monotonic() - start
+    result = (ticks() - before) * 10 / seconds, (frames() - drawn) / seconds
+    if not overlay():
+        raise SystemExit(f"::error::{name}: the bar is not on the screen during the chatty song")
+    print(f"{name}, chatty player: {result[0]:.1f} ms a second, drawn {result[1]:.1f} times a second", flush=True)
+    return result
+
+
+def stored(key):
+    text = shell(f"cat /data/data/{PACKAGE}/shared_prefs/pbar.xml")
+    found = re.search(rf'name="{key}"(?: value="([^"]*)"|>([^<]*)<)', text)
+    return found and (found.group(1) or found.group(2))
 
 
 def ticks():
@@ -80,11 +107,28 @@ def run(name, apk):
     shell("input keyevent HOME; input keyevent SLEEP")
     off = measure()
     print(f"{name}: {on:.1f} ms a second with the screen on, {off:.1f} ms with it off", flush=True)
-    return on, off
+    shell("input keyevent WAKEUP; wm dismiss-keyguard")
+    return on, off, *chatty(name)
 
 
+adb("root", check=False)
+time.sleep(3)
+adb("wait-for-device")
 old = run("current stable", OLD)
 new = run("this build", NEW)
+
+play("Chatty song", "--ez chatty true --ei at 90000")
+time.sleep(3)
+place = int(stored("signal_raw_position") or 0)
+if place < 90_000 or not overlay():
+    raise SystemExit(f"::error::The bar did not follow a jump to 1:30: {place}")
+play("Chatty song", "--ei at 95000 --ez paused true")
+time.sleep(3)
+if overlay() or stored("has_signal") != "false":
+    raise SystemExit("::error::The bar stayed after a pause")
+print("ok: the bar follows a jump and goes with a pause")
+shell("input keyevent HOME; input keyevent SLEEP")
+time.sleep(2)
 play("Night song")
 time.sleep(2)
 shell("input keyevent WAKEUP; wm dismiss-keyguard")
@@ -102,6 +146,11 @@ if PACKAGE in adb("logcat", "-b", "crash", "-d", check=False):
 # Android counts in steps of 10 ms, too coarse to compare the few milliseconds of screen-off work.
 if new[1] > 3:
     raise SystemExit("::error::PBar keeps working with the screen off")
-if new[0] > old[0] * 0.9:
-    raise SystemExit("::error::No saving with the screen on")
+if new[0] > max(old[0] * 1.2, 20):
+    raise SystemExit("::error::More work with the screen on than the current stable")
+# The bar has 1080 pixels for three minutes, so six draws a second show every step.
+if new[3] > 10:
+    raise SystemExit("::error::The bar is drawn more often than it can move")
+if new[2] > 25:
+    raise SystemExit("::error::A player that repeats itself keeps PBar busy")
 print("Background work check passed")

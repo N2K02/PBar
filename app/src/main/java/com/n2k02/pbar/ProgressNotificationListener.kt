@@ -23,7 +23,9 @@ class ProgressNotificationListener : NotificationListenerService() {
     // One controller + callback per media session, keyed by session token. getActiveSessions()
     // returns brand-new MediaController objects on every call, so keying by the object made every
     // refresh unregister and re-register every callback.
-    private val registeredControllers = mutableMapOf<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
+    private val registeredControllers = mutableMapOf<MediaSession.Token, FollowedSession>()
+    /** What the bar shows of a player now; null when it shows something else or nothing. */
+    private var shownReport: PlaybackReport? = null
     private var lastActiveTokens: Set<MediaSession.Token> = emptySet()
     private val notificationControllers = mutableMapOf<String, MediaController>()
     /** Keys of notifications that show running progress now, and the pace of each. */
@@ -133,14 +135,15 @@ class ProgressNotificationListener : NotificationListenerService() {
         unregisterRefreshReceiver()
         overlayController?.stop()
         overlayController = null
-        registeredControllers.values.forEach { (controller, callback) ->
-            runCatching { controller.unregisterCallback(callback) }
+        registeredControllers.values.forEach { followed ->
+            followed.callback?.let { callback -> runCatching { followed.controller.unregisterCallback(callback) } }
         }
         registeredControllers.clear()
         notificationControllers.clear()
         activeProgress.clear()
         etas.clear()
         lastActiveTokens = emptySet()
+        shownReport = null
         timerPackage = ""
         if (::mediaSessions.isInitialized)
             runCatching { mediaSessions.removeOnActiveSessionsChangedListener(sessionsChanged) }
@@ -276,14 +279,22 @@ class ProgressNotificationListener : NotificationListenerService() {
         val fresh = incoming.distinctBy { it.sessionToken }
         val tokens = fresh.map { it.sessionToken }.toSet()
         registeredControllers.keys.filter { it !in tokens }.forEach { token ->
-            registeredControllers.remove(token)?.let { (controller, callback) -> runCatching { controller.unregisterCallback(callback) } }
+            registeredControllers.remove(token)?.let { followed ->
+                followed.callback?.let { callback -> runCatching { followed.controller.unregisterCallback(callback) } }
+            }
         }
         // Reuse the already-registered controller for a session; only register new sessions.
         val sessions = fresh.map { candidate ->
-            registeredControllers[candidate.sessionToken]?.first ?: run {
+            registeredControllers[candidate.sessionToken] ?: run {
+                val followed = FollowedSession(candidate)
                 val callback = object : MediaController.Callback() {
-                    override fun onPlaybackStateChanged(state: PlaybackState?) = requestRefresh()
-                    override fun onMetadataChanged(metadata: android.media.MediaMetadata?) = requestRefresh()
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        if (state == null || !alreadyShown(followed.report(state))) requestRefresh()
+                    }
+                    override fun onMetadataChanged(metadata: android.media.MediaMetadata?) {
+                        followed.songChanged(metadata)
+                        requestRefresh()
+                    }
                     override fun onSessionDestroyed() {
                         // A destroyed session left behind by an old notification would otherwise
                         // linger as a dead "no state" entry until that notification is removed.
@@ -291,9 +302,10 @@ class ProgressNotificationListener : NotificationListenerService() {
                         requestRefresh()
                     }
                 }
-                runCatching { candidate.registerCallback(callback, progressHandler) }
-                registeredControllers[candidate.sessionToken] = candidate to callback
-                candidate
+                followed.callback = callback
+                followed.hearsChanges = runCatching { candidate.registerCallback(callback, progressHandler) }.isSuccess
+                registeredControllers[candidate.sessionToken] = followed
+                followed
             }
         }.map(::MediaSnapshot)
         sessions.forEach { rememberSourcePackage(it.packageName) }
@@ -315,8 +327,10 @@ class ProgressNotificationListener : NotificationListenerService() {
         val playing = playingCandidates.firstOrNull { it.durationMs > 0L && (it.state?.position ?: -1L) >= 0L }
             ?: playingCandidates.firstOrNull()
         if (playing != null) {
-            val metadata = playing.metadata
             val state = playing.state
+            val report = state?.let(playing.followed::report)
+            if (report != null && alreadyShown(report)) return
+            shownReport = report
             val duration = playing.durationMs
             val position = state?.position ?: 0L
             val estimatedPosition = if (state?.state == PlaybackState.STATE_PLAYING && state.lastPositionUpdateTime > 0L) position + ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) * state.playbackSpeed).toLong() else position
@@ -340,8 +354,8 @@ class ProgressNotificationListener : NotificationListenerService() {
                 .putString("signal_key", "")
                 .putLong("signal_ends_elapsed", 0L)
                 .putString("signal_package", playing.packageName)
-                .putString("signal_title", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: playing.packageName)
-                .putString("signal_text", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty())
+                .putString("signal_title", playing.song?.title ?: playing.packageName)
+                .putString("signal_text", playing.song?.artist.orEmpty())
                 .putLong("signal_updated", System.currentTimeMillis())
                 .apply()
             sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
@@ -370,19 +384,59 @@ class ProgressNotificationListener : NotificationListenerService() {
         val source = session.packageName
         if (session.state?.state != PlaybackState.STATE_PLAYING) return false
         if (source !in prefs.getStringSet("ignored_by_default", emptySet()).orEmpty()) return false
-        val metadata = session.metadata ?: return false
-        val named = !metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()
+        val named = !session.song?.artist.isNullOrBlank()
         return named && session.durationMs >= 60_000L && discover(source, prefs)
     }
 
-    /** One read of a session. Each question to a controller asks its app again, cover art included. */
-    private class MediaSnapshot(controller: MediaController) {
-        val token: MediaSession.Token = controller.sessionToken
-        val packageName: String = controller.packageName
-        val state: PlaybackState? = controller.playbackState
-        val metadata: android.media.MediaMetadata? by lazy(LazyThreadSafetyMode.NONE) { controller.metadata }
-        val durationMs: Long
-            get() = metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+    /** The bar, or Home while it is open, already says what [report] says. */
+    private fun alreadyShown(report: PlaybackReport): Boolean {
+        if (homeVisible || !report.addsNothingTo(shownReport, SystemClock.elapsedRealtime())) return false
+        // A download, a timer or a change in the settings can have taken the bar since.
+        val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
+        return prefs.getBoolean("has_signal", false) && prefs.getBoolean("signal_media", false) &&
+            prefs.getString("signal_package", null) == report.packageName
+    }
+
+    /** One player and what it last named as its song. */
+    private class FollowedSession(val controller: MediaController) {
+        var callback: MediaController.Callback? = null
+        /** False when Android refused the callback: then the song has to be asked for each time. */
+        var hearsChanges = false
+        private var song: Song? = null
+        private var songKnown = false
+
+        fun songChanged(metadata: android.media.MediaMetadata?) {
+            song = metadata?.let {
+                Song(
+                    it.getString(android.media.MediaMetadata.METADATA_KEY_TITLE),
+                    it.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST),
+                    it.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION),
+                )
+            }
+            songKnown = hearsChanges
+        }
+
+        fun song(): Song? {
+            if (!songKnown) songChanged(controller.metadata)
+            return song
+        }
+
+        fun report(state: PlaybackState) = PlaybackReport(
+            controller.packageName, song(), state.state,
+            moving = state.state == PlaybackState.STATE_PLAYING ||
+                state.state == PlaybackState.STATE_FAST_FORWARDING || state.state == PlaybackState.STATE_REWINDING,
+            speed = state.playbackSpeed, positionMs = state.position,
+            atElapsed = state.lastPositionUpdateTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(),
+        )
+    }
+
+    /** One look at a session. Each question to a controller asks its app again. */
+    private class MediaSnapshot(val followed: FollowedSession) {
+        val token: MediaSession.Token = followed.controller.sessionToken
+        val packageName: String = followed.controller.packageName
+        val state: PlaybackState? = followed.controller.playbackState
+        val song: Song? get() = followed.song()
+        val durationMs: Long get() = song?.durationMs ?: 0L
     }
 
     private fun writeTrackingDetails(sessions: List<MediaSnapshot>, prefs: android.content.SharedPreferences) {
@@ -528,6 +582,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     }
 
     private fun clearSignal(prefs: android.content.SharedPreferences) {
+        shownReport = null
         prefs.edit()
             .putBoolean("has_signal", false)
             .putBoolean("signal_media", false)

@@ -13,7 +13,11 @@ class OverlayAnimationEfficiencyTest {
         ).first { it.exists() }
         val source = file.readText()
         assertTrue(source.contains("ProgressFramePacer.nextDelayMs("))
-        assertTrue(source.contains("if (nextDelay != null) postInvalidateDelayed(nextDelay)"))
+        assertTrue(source.contains("if (nextDelay != null) postDelayed(nextStep, nextDelay)"))
+        // Every draw plans the next one, so each has to drop the one still waiting.
+        assertFalse(source.contains("postInvalidateDelayed("))
+        assertTrue(source.substringAfter("override fun onDraw(").substringBefore("currentProgress()")
+            .contains("removeCallbacks(nextStep)"))
         assertTrue(source.contains("animationAllowed = screenInteractive"))
         assertTrue(source.contains("animationAllowed && (demoActive()"))
         assertTrue(source.contains("Intent.ACTION_SCREEN_OFF -> { fullscreen = false; screenInteractive = false }"))

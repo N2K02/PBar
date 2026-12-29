@@ -9,10 +9,15 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 
 /**
  * `am start -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 42 --es title File` posts a
- * notification; `--es song Name` starts a three-minute song without sound.
+ * notification; `--es song Name` starts a three-minute song without sound. With `--ez chatty true`
+ * the player tells its place four times a second, a little off each time, as players in a web page do;
+ * `--ei at 90000` starts it there and `--ez paused true` pauses it.
  */
 class ProbeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,7 +26,8 @@ class ProbeActivity : Activity() {
         manager.createNotificationChannel(NotificationChannel("probe", "Probe", NotificationManager.IMPORTANCE_LOW))
         intent.getStringExtra("song")?.let {
             play(it)
-            finish()
+            // A chatty player stays on the screen: Android stops the clock of apps that are put away.
+            if (!intent.getBooleanExtra("chatty", false)) finish()
             return
         }
         val id = intent.getIntExtra("id", 0)
@@ -46,13 +52,29 @@ class ProbeActivity : Activity() {
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,
                 Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888))
             .build())
-        player.setPlaybackState(PlaybackState.Builder()
-            .setState(PlaybackState.STATE_PLAYING, 0L, 1f).build())
+        clock.removeCallbacksAndMessages(null)
+        val at = intent.getIntExtra("at", 0).toLong()
+        val paused = intent.getBooleanExtra("paused", false)
+        val began = SystemClock.elapsedRealtime()
+        fun tell(off: Long) = player.setPlaybackState(PlaybackState.Builder().setState(
+            if (paused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING,
+            at + (if (paused) 0L else SystemClock.elapsedRealtime() - began) + off, 1f).build())
+        tell(0L)
         player.isActive = true
+        if (!paused && intent.getBooleanExtra("chatty", false)) {
+            var count = 0
+            clock.postDelayed(object : Runnable {
+                override fun run() {
+                    tell((count++ % 5) * 40L)
+                    clock.postDelayed(this, 250L)
+                }
+            }, 250L)
+        }
     }
 
     private companion object {
         /** Kept for the life of the process, like a real player's session. */
         var session: MediaSession? = null
+        val clock = Handler(Looper.getMainLooper())
     }
 }
