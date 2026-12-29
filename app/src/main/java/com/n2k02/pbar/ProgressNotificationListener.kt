@@ -74,6 +74,15 @@ class ProgressNotificationListener : NotificationListenerService() {
                 return
             }
             val action = intent?.action
+            if (action == Intent.ACTION_SCREEN_OFF) {
+                refreshGate.screenOff()
+                return
+            }
+            if (action == Intent.ACTION_SCREEN_ON) {
+                if (refreshGate.screenOn() && !isQuitRequested() && ::mediaSessions.isInitialized)
+                    refreshMediaSessions(currentMediaControllers())
+                return
+            }
             if (action == Intent.ACTION_POWER_CONNECTED ||
                 action == Intent.ACTION_BATTERY_OKAY ||
                 action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
@@ -93,6 +102,8 @@ class ProgressNotificationListener : NotificationListenerService() {
     // A per-second full MediaSession query was redundant with media callbacks and
     // caused unnecessary preferences writes, notification scans and broadcasts.
     private var refreshScheduled = false
+    // Nobody sees the bar while the screen is off; one refresh when it comes back is enough.
+    private val refreshGate = RefreshGate()
     private val refreshRunnable = Runnable {
         refreshScheduled = false
         if (!isQuitRequested() && ::mediaSessions.isInitialized)
@@ -102,6 +113,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     /** Coalesce ranking/media callback bursts without postponing refresh forever. */
     private fun requestRefresh() {
         if (isQuitRequested() || refreshScheduled) return
+        if (!refreshGate.mayRun()) return
         refreshScheduled = true
         progressHandler.postDelayed(refreshRunnable, 100L)
     }
@@ -147,6 +159,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         if (isQuitRequested()) { stopForQuit(); return }
         isConnectedInProcess = true
+        refreshGate.start((getSystemService(POWER_SERVICE) as PowerManager).isInteractive)
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
         prefs.edit().putBoolean("diagnostic_listener_connected", true)
             .putLong("diagnostic_listener_connected_at", System.currentTimeMillis()).apply()
@@ -158,6 +171,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         if (!refreshReceiverRegistered) {
             val filter = IntentFilter(ACTION_REFRESH).apply {
                 addAction(ACTION_QUIT)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_BATTERY_OKAY)
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
@@ -205,6 +220,8 @@ class ProgressNotificationListener : NotificationListenerService() {
     }
 
     private fun currentMediaControllers(): List<MediaController> {
+        // With the screen off refreshMediaSessions does nothing, so don't ask Android either.
+        if (!refreshGate.mayRun()) return emptyList()
         return (queryActiveSessions() + notificationControllers.values).distinctBy { it.sessionToken }
     }
 
@@ -219,6 +236,7 @@ class ProgressNotificationListener : NotificationListenerService() {
 
     /** Never let a failure while reading sessions take the listener down; surface it instead. */
     private fun refreshMediaSessions(incoming: List<MediaController>) {
+        if (!refreshGate.mayRun()) return
         runCatching { refreshMediaSessionsUnsafe(incoming) }.onFailure { error ->
             getSharedPreferences("pbar", MODE_PRIVATE).edit()
                 .putString("diagnostic_session_error", "refresh failed: " + error.javaClass.simpleName + ": " + (error.message ?: "no details"))
@@ -261,7 +279,7 @@ class ProgressNotificationListener : NotificationListenerService() {
             registeredControllers.remove(token)?.let { (controller, callback) -> runCatching { controller.unregisterCallback(callback) } }
         }
         // Reuse the already-registered controller for a session; only register new sessions.
-        val controllers = fresh.map { candidate ->
+        val sessions = fresh.map { candidate ->
             registeredControllers[candidate.sessionToken]?.first ?: run {
                 val callback = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) = requestRefresh()
@@ -277,28 +295,16 @@ class ProgressNotificationListener : NotificationListenerService() {
                 registeredControllers[candidate.sessionToken] = candidate to callback
                 candidate
             }
-        }
-        controllers.forEach { rememberSourcePackage(it.packageName) }
+        }.map(::MediaSnapshot)
+        sessions.forEach { rememberSourcePackage(it.packageName) }
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
-        val sessionSummary = controllers.take(8).joinToString("\n") { controller ->
-            val state = controller.playbackState
-            val duration = controller.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-            val source = if (controller.sessionToken in lastActiveTokens) "active session" else "from notification"
-            controller.packageName + " [" + source + "] state: " + playbackStateName(state?.state) +
-                ", position " + (state?.position ?: -1L) + " ms, duration " + duration + " ms"
-        }.ifBlank { "No active media sessions returned by Android" }
-        prefs.edit()
-            .putInt("diagnostic_session_count", controllers.size)
-            .putString("diagnostic_session_summary", sessionSummary)
-            .putString("diagnostic_notification_summary", notificationProbe())
-            .putString("diagnostic_session_error", listOf(sessionSetupError, sessionQueryError).filter { it.isNotBlank() }.joinToString(" | "))
-            .putLong("diagnostic_last_session_check", System.currentTimeMillis())
-            .apply()
+        // Only Home shows these details, and collecting them reads every posted notification.
+        if (homeVisible) writeTrackingDetails(sessions, prefs)
         // Only active playback should create a media progress overlay. A paused
         // media session often remains registered for a long time after playback stops.
-        val playingCandidates = controllers.filter { controller ->
+        val playingCandidates = sessions.filter { session ->
             prefs.getBoolean("show_for_media", true) &&
-                (!isIgnoredPackage(controller.packageName) || discoverPlayer(controller, prefs)) && when (controller.playbackState?.state) {
+                (!isIgnoredPackage(session.packageName) || discoverPlayer(session, prefs)) && when (session.state?.state) {
                 PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING,
                 PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING -> true
                 else -> false
@@ -306,19 +312,12 @@ class ProgressNotificationListener : NotificationListenerService() {
         }
         // Prefer a session that exposes usable timing data; stale browser/system
         // sessions can otherwise win and leave the indicator apparently stuck.
-        val playing = playingCandidates.firstOrNull { controller ->
-            controller.playbackState?.state != PlaybackState.STATE_PAUSED &&
-                (controller.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L) > 0L &&
-                (controller.playbackState?.position ?: -1L) >= 0L
-        } ?: playingCandidates.firstOrNull { it.playbackState?.state != PlaybackState.STATE_PAUSED }
-            ?: playingCandidates.firstOrNull { controller ->
-                (controller.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L) > 0L &&
-                    (controller.playbackState?.position ?: -1L) >= 0L
-            } ?: playingCandidates.firstOrNull()
+        val playing = playingCandidates.firstOrNull { it.durationMs > 0L && (it.state?.position ?: -1L) >= 0L }
+            ?: playingCandidates.firstOrNull()
         if (playing != null) {
             val metadata = playing.metadata
-            val state = playing.playbackState
-            val duration = metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            val state = playing.state
+            val duration = playing.durationMs
             val position = state?.position ?: 0L
             val estimatedPosition = if (state?.state == PlaybackState.STATE_PLAYING && state.lastPositionUpdateTime > 0L) position + ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) * state.playbackSpeed).toLong() else position
             val percent = if (duration > 0L) ((estimatedPosition.coerceIn(0L, duration) * 100L) / duration).toInt() else 0
@@ -349,10 +348,10 @@ class ProgressNotificationListener : NotificationListenerService() {
         } else {
             // A paused/finished media session must not keep the overlay visible.
             // Preserve genuinely active timer/download progress notifications only.
-            val pausedMediaPackages = controllers.filter { controller ->
-                controller.playbackState?.state == PlaybackState.STATE_PAUSED ||
-                    controller.playbackState?.state == PlaybackState.STATE_STOPPED ||
-                    controller.playbackState?.state == PlaybackState.STATE_NONE
+            val pausedMediaPackages = sessions.filter { session ->
+                session.state?.state == PlaybackState.STATE_PAUSED ||
+                    session.state?.state == PlaybackState.STATE_STOPPED ||
+                    session.state?.state == PlaybackState.STATE_NONE
             }.map { it.packageName }.toSet()
             val remainingSignals = postedNotifications().filter { notification ->
                 !isIgnoredPackage(notification.packageName) &&
@@ -367,14 +366,38 @@ class ProgressNotificationListener : NotificationListenerService() {
     }
 
     /** A song or episode in an app that PBar ignored by default; short clips and calls don't count. */
-    private fun discoverPlayer(controller: MediaController, prefs: android.content.SharedPreferences): Boolean {
-        val source = controller.packageName
-        if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) return false
+    private fun discoverPlayer(session: MediaSnapshot, prefs: android.content.SharedPreferences): Boolean {
+        val source = session.packageName
+        if (session.state?.state != PlaybackState.STATE_PLAYING) return false
         if (source !in prefs.getStringSet("ignored_by_default", emptySet()).orEmpty()) return false
-        val metadata = controller.metadata ?: return false
+        val metadata = session.metadata ?: return false
         val named = !metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()
-        val duration = metadata.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION)
-        return named && duration >= 60_000L && discover(source, prefs)
+        return named && session.durationMs >= 60_000L && discover(source, prefs)
+    }
+
+    /** One read of a session. Each question to a controller asks its app again, cover art included. */
+    private class MediaSnapshot(controller: MediaController) {
+        val token: MediaSession.Token = controller.sessionToken
+        val packageName: String = controller.packageName
+        val state: PlaybackState? = controller.playbackState
+        val metadata: android.media.MediaMetadata? by lazy(LazyThreadSafetyMode.NONE) { controller.metadata }
+        val durationMs: Long
+            get() = metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+    }
+
+    private fun writeTrackingDetails(sessions: List<MediaSnapshot>, prefs: android.content.SharedPreferences) {
+        val summary = sessions.take(8).joinToString("\n") { session ->
+            val source = if (session.token in lastActiveTokens) "active session" else "from notification"
+            session.packageName + " [" + source + "] state: " + playbackStateName(session.state?.state) +
+                ", position " + (session.state?.position ?: -1L) + " ms, duration " + session.durationMs + " ms"
+        }.ifBlank { "No active media sessions returned by Android" }
+        prefs.edit()
+            .putInt("diagnostic_session_count", sessions.size)
+            .putString("diagnostic_session_summary", summary)
+            .putString("diagnostic_notification_summary", notificationProbe())
+            .putString("diagnostic_session_error", listOf(sessionSetupError, sessionQueryError).filter { it.isNotBlank() }.joinToString(" | "))
+            .putLong("diagnostic_last_session_check", System.currentTimeMillis())
+            .apply()
     }
 
     private fun unregisterRefreshReceiver() {
@@ -713,6 +736,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         /** Process-local truth: stored connection flags can be stale after an abrupt kill. */
         @Volatile var isConnectedInProcess: Boolean = false
             private set
+        /** Home is on the screen in this process, so its tracking details are worth collecting. */
+        @Volatile var homeVisible: Boolean = false
 
         const val ACTION_QUIT = "com.n2k02.pbar.QUIT"
         const val ACTION_SIGNAL = "com.n2k02.pbar.SIGNAL_UPDATED"

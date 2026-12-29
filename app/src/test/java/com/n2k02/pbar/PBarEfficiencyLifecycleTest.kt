@@ -56,4 +56,19 @@ class PBarEfficiencyLifecycleTest {
         assertTrue(accessibility.contains("reportFullscreen(false)"))
         assertTrue(accessibility.contains("override fun onDestroy()"))
     }
+
+    @Test fun nothingIsCollectedThatNobodySees() {
+        val listener = source("ProgressNotificationListener.kt")
+        val refresh = listener.substringAfter("private fun refreshMediaSessions(incoming")
+        assertTrue(refresh.substringBefore("runCatching").contains("if (!refreshGate.mayRun()) return"))
+        assertTrue(listener.contains("addAction(Intent.ACTION_SCREEN_ON)"))
+        assertTrue(listener.contains("addAction(Intent.ACTION_SCREEN_OFF)"))
+        // Reading every posted notification only serves the details on Home.
+        assertTrue(listener.contains("if (homeVisible) writeTrackingDetails(sessions, prefs)"))
+        val main = source("MainActivity.kt")
+        val home = main.substringAfter("if (tab != Tab.HOME) return@LaunchedEffect")
+            .substringBefore("// Query package metadata")
+        assertTrue(home.contains("repeatOnLifecycle(Lifecycle.State.STARTED)"))
+        assertTrue(home.contains("homeVisible = false"))
+    }
 }

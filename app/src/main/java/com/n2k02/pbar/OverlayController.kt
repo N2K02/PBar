@@ -259,7 +259,8 @@ class OverlayController(private val host: Context) {
             val continuous = nextMedia && media && nextPlaying && mediaPlaying &&
                 nextPackage == sourcePackage && nextTitle == mediaTitle && nextDuration == mediaDurationMs
             val delta = previousPosition - newPosition
-            positionCorrectionMs = if (continuous && kotlin.math.abs(delta) <= 1500f) delta else 0f
+            positionCorrectionMs = if (continuous)
+                ProgressFramePacer.easedCorrectionMs(delta, nextDuration, maxOf(width, height)) else 0f
             correctionAnchorElapsed = now
             mediaAnchorElapsed = nextAnchor
             progress = prefs.getInt("signal_progress", 0).coerceIn(0, 100)
