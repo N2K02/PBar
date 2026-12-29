@@ -17,6 +17,7 @@ import android.os.SystemClock
  * `am start -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 42 --es title File` posts a
  * notification; `--es song Name` starts a three-minute song without sound. With `--ez chatty true`
  * the player tells its place four times a second, a little off each time, as players in a web page do;
+ * `--ei length 20000` makes it that long, and `--ei hop 200` jumps that far, once, after three seconds.
  * `--ei at 90000` starts it there and `--ez paused true` pauses it.
  */
 class ProbeActivity : Activity() {
@@ -27,7 +28,7 @@ class ProbeActivity : Activity() {
         intent.getStringExtra("song")?.let {
             play(it)
             // A chatty player stays on the screen: Android stops the clock of apps that are put away.
-            if (!intent.getBooleanExtra("chatty", false)) finish()
+            if (!intent.getBooleanExtra("chatty", false) && !intent.hasExtra("hop")) finish()
             return
         }
         val id = intent.getIntExtra("id", 0)
@@ -48,7 +49,7 @@ class ProbeActivity : Activity() {
         player.setMetadata(MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, "Probe artist")
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, 180_000L)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, intent.getIntExtra("length", 180_000).toLong())
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,
                 Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888))
             .build())
@@ -61,6 +62,8 @@ class ProbeActivity : Activity() {
             at + (if (paused) 0L else SystemClock.elapsedRealtime() - began) + off, 1f).build())
         tell(0L)
         player.isActive = true
+        val hop = intent.getIntExtra("hop", 0).toLong()
+        if (hop > 0) clock.postDelayed({ tell(hop) }, 3_000L)
         if (!paused && intent.getBooleanExtra("chatty", false)) {
             var count = 0
             clock.postDelayed(object : Runnable {
