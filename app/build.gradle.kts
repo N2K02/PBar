@@ -46,7 +46,7 @@ dependencies {
 
 dependencies {
     implementation("dev.n2k02:theme:0.1.20")
-    implementation("dev.n2k02:updater:0.1.46")
+    implementation("dev.n2k02:updater:0.1.49")
     testImplementation("junit:junit:4.13.2")
 }
 
