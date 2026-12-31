@@ -41,8 +41,8 @@ class ProgressNotificationListener : NotificationListenerService() {
     private var timerStartElapsed = 0L
     private val timerTicker = object : Runnable {
         override fun run() {
-            val elapsed = SystemClock.elapsedRealtime() - timerStartElapsed
-            val remaining = (timerRemainingAtStart - elapsed).coerceAtLeast(0L)
+            if (!refreshGate.interactive) return
+            val remaining = TimerTickPolicy.remainingAt(timerRemainingAtStart, timerStartElapsed, SystemClock.elapsedRealtime())
             val total = timerTotalMs
             val percent = if (total > 0L) (((total - remaining).coerceIn(0L, total) * 100L) / total).toInt() else 0
             val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
@@ -59,7 +59,7 @@ class ProgressNotificationListener : NotificationListenerService() {
                     .putBoolean("signal_indeterminate", false).apply()
                 sendBroadcast(Intent(ACTION_SIGNAL).setPackage(packageName))
             }
-            val next = TimerTickPolicy.nextReportDelayMs(remaining, total)
+            val next = TimerTickPolicy.nextReportDelayMs(remaining, total, refreshGate.interactive)
             if (next != null) timerHandler.postDelayed(this, next)
             else stopTimerTicker()
         }
@@ -78,11 +78,17 @@ class ProgressNotificationListener : NotificationListenerService() {
             val action = intent?.action
             if (action == Intent.ACTION_SCREEN_OFF) {
                 refreshGate.screenOff()
+                // Preserve the elapsed-time anchor, but never poll it while display is dark.
+                timerHandler.removeCallbacks(timerTicker)
                 return
             }
             if (action == Intent.ACTION_SCREEN_ON) {
                 if (refreshGate.screenOn() && !isQuitRequested() && ::mediaSessions.isInitialized)
                     refreshMediaSessions(currentMediaControllers())
+                if (timerPackage.isNotEmpty() && !isQuitRequested()) {
+                    timerHandler.removeCallbacks(timerTicker)
+                    timerTicker.run()
+                }
                 return
             }
             if (action == Intent.ACTION_POWER_CONNECTED ||
@@ -660,7 +666,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     private fun startTimerTicker(sourcePackage: String, remainingMs: Long, totalMs: Long) {
         timerHandler.removeCallbacks(timerTicker)
         val now = SystemClock.elapsedRealtime()
-        val projectedRemaining = (timerRemainingAtStart - (now - timerStartElapsed)).coerceAtLeast(0L)
+        val projectedRemaining = TimerTickPolicy.remainingAt(timerRemainingAtStart, timerStartElapsed, now)
         // Clock notifications are frequently rounded to seconds. Ignore those small
         // corrections, so the 60 fps overlay never jerks backward on every update.
         val sameTimer = timerPackage == sourcePackage && timerTotalMs == totalMs && timerStartElapsed > 0L
@@ -676,8 +682,8 @@ class ProgressNotificationListener : NotificationListenerService() {
             .putLong("signal_timer_anchor_elapsed", timerStartElapsed)
             .apply()
         sendBroadcast(Intent(ACTION_SIGNAL).setPackage(packageName))
-        timerHandler.postDelayed(timerTicker,
-            TimerTickPolicy.nextReportDelayMs(remainingMs, totalMs) ?: 1000L)
+        if (refreshGate.interactive) timerHandler.postDelayed(timerTicker,
+            TimerTickPolicy.nextReportDelayMs(remainingMs, totalMs, refreshGate.interactive) ?: 1000L)
     }
 
     private fun stopTimerTicker() {
@@ -759,8 +765,8 @@ class ProgressNotificationListener : NotificationListenerService() {
     private fun rememberSourcePackage(sourcePackage: String) {
         if (sourcePackage.isBlank() || sourcePackage == packageName) return
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
-        val known = prefs.getStringSet("known_packages", emptySet())?.toMutableSet() ?: mutableSetOf()
-        if (known.add(sourcePackage)) prefs.edit().putStringSet("known_packages", known).apply()
+        val known = prefs.getStringSet("known_packages", emptySet()).orEmpty()
+        if (sourcePackage !in known) prefs.edit().putStringSet("known_packages", known + sourcePackage).apply()
     }
 
     private fun isIgnoredPackage(sourcePackage: String): Boolean {

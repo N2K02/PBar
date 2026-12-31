@@ -18,6 +18,23 @@ class TimerTickPolicyTest {
         assertEquals(1000L, TimerTickPolicy.nextReportDelayMs(100L, 10_000L))
     }
 
+    @Test fun darkTimerSleepsAndCatchesUpFromMonotonicAnchor() {
+        val gate = RefreshGate().apply { start(true) }
+        val total = 20_000L
+        val anchor = 5000L
+        assertNotNull(TimerTickPolicy.nextReportDelayMs(total, total, gate.interactive))
+        gate.screenOff()
+        repeat(20) { second ->
+            val remaining = TimerTickPolicy.remainingAt(total, anchor, anchor + second * 1000L)
+            assertNull(TimerTickPolicy.nextReportDelayMs(remaining, total, gate.interactive))
+        }
+        gate.screenOn()
+        assertEquals(7_000L, TimerTickPolicy.remainingAt(total, anchor, anchor + 13_000L))
+        assertNotNull(TimerTickPolicy.nextReportDelayMs(7_000L, total, gate.interactive))
+        assertEquals(0L, TimerTickPolicy.remainingAt(total, anchor, anchor + 30_000L))
+        assertNull(TimerTickPolicy.nextReportDelayMs(0L, total, gate.interactive))
+    }
+
     @Test fun finishedOrInvalidTimerNeverReposts() {
         assertNull(TimerTickPolicy.nextReportDelayMs(0L, 30000L))
         assertNull(TimerTickPolicy.nextReportDelayMs(-2L, 30000L))

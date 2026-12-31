@@ -5,8 +5,11 @@ package com.n2k02.pbar
  * notification updates are needed only as the displayed whole percent changes.
  */
 internal object TimerTickPolicy {
-    fun nextReportDelayMs(remainingMs: Long, totalMs: Long): Long? {
-        if (remainingMs <= 0L || totalMs <= 0L) return null
+    fun remainingAt(anchorRemaining: Long, anchorElapsed: Long, now: Long): Long =
+        (anchorRemaining - (now - anchorElapsed).coerceAtLeast(0L)).coerceAtLeast(0L)
+
+    fun nextReportDelayMs(remainingMs: Long, totalMs: Long, interactive: Boolean = true): Long? {
+        if (!interactive || remainingMs <= 0L || totalMs <= 0L) return null
         val elapsed = (totalMs - remainingMs.coerceAtMost(totalMs)).coerceAtLeast(0L)
         val progress = (elapsed.toDouble() * 100.0 / totalMs)
             .toInt().coerceIn(0, 99)

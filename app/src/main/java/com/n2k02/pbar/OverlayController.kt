@@ -384,9 +384,9 @@ class OverlayController(private val host: Context) {
                     SystemClock.elapsedRealtime() - correctionAnchorElapsed < 650L
                 val nextDelay = ProgressFramePacer.nextDelayMs(
                     demo = demoActive(), indeterminate = indeterminate,
-                    mediaPlaying = media && mediaPlaying,
+                    mediaPlaying = media && mediaPlaying && ProgressFramePacer.mediaAdvancing(displayProgress, mediaSpeed),
                     mediaDurationMs = mediaDurationMs, mediaSpeed = mediaSpeed,
-                    timerActive = timerActive, timerDurationMs = timerDurationMs,
+                    timerActive = timerActive && ProgressFramePacer.timerAdvancing(displayProgress), timerDurationMs = timerDurationMs,
                     pixelLength = maxOf(width, height), correctingPosition = correcting
                 )
                 if (nextDelay != null) postDelayed(nextStep, nextDelay)
