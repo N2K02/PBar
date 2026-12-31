@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from reliability import assert_quit, record
 
 OLD, NEW, PROBE = sys.argv[1:4]
 PACKAGE = "com.n2k02.pbar"
@@ -159,4 +160,22 @@ if new[3] > 10:
     raise SystemExit("::error::The bar is drawn more often than it can move")
 if new[2] > 25:
     raise SystemExit("::error::A player that repeats itself keeps PBar busy")
+# Actual Quit from the active media page; leave the OS-owned listener binding alone.
+record(sys.argv[4], "background-work", {
+    "stable": dict(zip(("screen_on_cpu_ms_s", "screen_off_cpu_ms_s", "chatty_cpu_ms_s", "chatty_draws_s"), old)),
+    "candidate": dict(zip(("screen_on_cpu_ms_s", "screen_off_cpu_ms_s", "chatty_cpu_ms_s", "chatty_draws_s"), new)),
+    "measurement_seconds": SECONDS, "note": "Emulator process CPU proxy, not battery drain"
+})
+shell("uiautomator dump /sdcard/quit-ui.xml")
+root = ET.fromstring(shell("cat /sdcard/quit-ui.xml"))
+buttons = [node for node in root.iter("node") if "Quit" in (node.get("text"), node.get("content-desc"))]
+if not buttons:
+    raise AssertionError("Quit control missing")
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", buttons[-1].get("bounds")))
+shell(f"input tap {(x1+x2)//2} {(y1+y2)//2}")
+assert_quit(shell, PACKAGE, ("PBarForegroundService", "PBarPowerRecoveryJobService"), extra=lambda: not overlay() and stored("quit_requested") == "true" and stored("overlay_enabled") == "false")
+# A new signal from the external probe must not restart a Quit app.
+play("After Quit")
+time.sleep(4)
+assert_quit(shell, PACKAGE, ("PBarForegroundService", "PBarPowerRecoveryJobService"), extra=lambda: not overlay() and stored("quit_requested") == "true" and stored("overlay_enabled") == "false")
 print("Background work check passed")

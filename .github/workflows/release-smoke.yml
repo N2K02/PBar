@@ -45,6 +45,8 @@ jobs:
           sign "$(ls "$smoke"/stable/*.apk | head -1)" "$smoke/old.apk"
           sign app/build/outputs/apk/release/app-release-unsigned.apk "$smoke/new.apk"
           ls -l "$smoke"/*.apk
+      - name: Test reliability helpers
+        run: python3 -m unittest discover -s .github/scripts -p test_reliability.py
       - name: Enable KVM access for the hosted emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -60,10 +62,13 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             python3 .github/scripts/release_smoke.py .github/release-smoke.json "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" "$RUNNER_TEMP/smoke/screens" probe/build/outputs/apk/debug/probe-debug.apk
-            python3 .github/scripts/background_work.py "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" probe/build/outputs/apk/debug/probe-debug.apk
+            python3 .github/scripts/background_work.py "$RUNNER_TEMP/smoke/old.apk" "$RUNNER_TEMP/smoke/new.apk" probe/build/outputs/apk/debug/probe-debug.apk "$RUNNER_TEMP/smoke/screens"
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: release-smoke-screens
-          path: ${{ runner.temp }}/smoke/screens/*.png
+          path: |
+            ${{ runner.temp }}/smoke/screens/*.png
+            ${{ runner.temp }}/smoke/screens/*.json
+            ${{ runner.temp }}/smoke/screens/*.xml

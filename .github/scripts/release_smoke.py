@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from reliability import assert_quit, capture_layout, cold_start_baseline, record
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -139,6 +140,7 @@ for command in CONFIG.get("setup", []):
     shell(command, check=False)
 
 adb("logcat", "-c", check=False)
+cold_start_baseline(shell, PACKAGE, OUT)
 launch()
 assert_healthy("release build starts after the update")
 screenshot("01-start")
@@ -174,4 +176,15 @@ shell("input keyevent HOME")
 time.sleep(2)
 launch()
 assert_healthy("return to the app")
+shell("settings put system font_scale 1.3")
+try:
+    time.sleep(4)
+    tap("Home")
+    capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Settings","Quit"], ("Home", "PBar"))
+    tap("Settings")
+    capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Settings","Quit"], ("Settings", "PBar"))
+    tap("Home")
+finally:
+    shell("settings put system font_scale 1.0")
+    time.sleep(3)
 print("Release smoke test passed")
