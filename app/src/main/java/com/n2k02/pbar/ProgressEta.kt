@@ -21,8 +21,16 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
             steps = 0
             msPerPercent = learnedMsPerPercent
         } else if (percent > lastPercent && nowMs > lastAt) {
-            val step = (nowMs - lastAt).toDouble() / (percent - lastPercent)
-            msPerPercent = msPerPercent?.let { it * 0.7 + step * 0.3 } ?: step
+            val elapsed = nowMs - lastAt
+            val delta = percent - lastPercent
+            val old = msPerPercent
+            val native = if (NativeApp.AVAILABLE && (old == null || old.isFinite() && old >= 0.0)) {
+                try { NativeApp.etaUpdate(old ?: -1.0, elapsed, delta) } catch (_: LinkageError) { Double.NaN }
+            } else Double.NaN
+            msPerPercent = if (native.isFinite()) native else {
+                val step = elapsed.toDouble() / delta
+                old?.let { it * 0.7 + step * 0.3 } ?: step
+            }
             steps++
         } else return
         lastPercent = percent
@@ -32,6 +40,10 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
     fun remainingMs(nowMs: Long): Long? {
         val speed = msPerPercent ?: return null
         if (lastPercent < 0 || (steps < MIN_STEPS && learnedMsPerPercent == null)) return null
+        if (NativeApp.AVAILABLE) {
+            val native = try { NativeApp.etaRemaining(speed, lastPercent, nowMs - lastAt) } catch (_: LinkageError) { -1L }
+            if (native >= 0L) return native
+        }
         val left = speed * (100 - lastPercent) - (nowMs - lastAt)
         // Waiting longer than expected for the next percent: at least that one is still to come.
         return left.coerceAtLeast(if (lastPercent >= 100) 0.0 else speed).toLong()
@@ -47,8 +59,13 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
         private const val MIN_STEPS = 3
         private const val MIN_COVERED = 50
 
-        fun learn(previous: Double?, observed: Double): Double =
-            if (previous == null || previous <= 0.0 || !previous.isFinite()) observed else previous * 0.6 + observed * 0.4
+        fun learn(previous: Double?, observed: Double): Double {
+            if (NativeApp.AVAILABLE && observed.isFinite()) {
+                val native = try { NativeApp.etaLearn(previous ?: Double.NaN, observed) } catch (_: LinkageError) { Double.NaN }
+                if (native.isFinite()) return native
+            }
+            return if (previous == null || previous <= 0.0 || !previous.isFinite()) observed else previous * 0.6 + observed * 0.4
+        }
     }
 }
 
