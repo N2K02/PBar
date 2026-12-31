@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from reliability import capture_layout, cold_start_baseline, quickstep_wait_node
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -54,7 +55,7 @@ def screenshot(name):
 
 def nodes():
     for _ in range(4):
-        shell("uiautomator dump /sdcard/ui.xml", check=False)
+        shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", check=False)
         text = shell("cat /sdcard/ui.xml", check=False)
         try:
             return list(ET.fromstring(text[text.index("<"):]).iter("node"))
@@ -74,9 +75,12 @@ def wait_for(label, scroll=False):
         node = find(label)
         if node is not None:
             return node
-        if any((n.get("text") or "").endswith("isn't responding") for n in nodes()):
-            assert_healthy("dialog about another app")
-            shell("input keyevent BACK")
+        dialog = quickstep_wait_node(nodes())
+        if dialog is not None:
+            assert_healthy("dialog about Quickstep, not PBar")
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", dialog.get("bounds")))
+            shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+            time.sleep(3)
             launch(3)
         elif scroll and attempt >= 1:
             width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
@@ -108,7 +112,7 @@ def tap(label):
 
 
 def launch(settle=8):
-    shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(settle)
 
 
@@ -174,4 +178,17 @@ shell("input keyevent HOME")
 time.sleep(2)
 launch()
 assert_healthy("return to the app")
+shell("settings put system font_scale 1.3")
+try:
+    time.sleep(4)
+    tap("Home")
+    capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Settings","Quit"], ("Home", "PBar"))
+    tap("Settings")
+    capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Settings","Quit"], ("Settings", "PBar"))
+    tap("Home")
+finally:
+    shell("settings put system font_scale 1.0")
+    time.sleep(3)
+cold_start_baseline(shell, PACKAGE, OUT)
+assert_healthy("cold startup baseline")
 print("Release smoke test passed")
