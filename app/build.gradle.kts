@@ -10,7 +10,7 @@ val versionCodeValue = (versionParts.getOrNull(0)?.toIntOrNull() ?: 1) * 10 + (v
 android {
     ndkVersion = "28.2.13676358"
     if (providers.gradleProperty("nativeReleaseTest").orNull == "true") testBuildType = "release"
-    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni"))
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni").get().asFile)
     namespace = "com.n2k02.pbar"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
