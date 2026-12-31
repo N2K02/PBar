@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Native release test harness" android:hasCode="true" />
+    <instrumentation android:name="com.n2k02.pbar.nativeverify.NativeProbe"
+        android:targetPackage="com.n2k02.pbar" android:functionalTest="true" />
+</manifest>

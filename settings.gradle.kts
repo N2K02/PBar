@@ -18,3 +18,6 @@ rootProject.name = "PBar"
 include(":app")
 // Emulator tests only: a tiny app that posts the notifications PBar has to follow.
 if (providers.gradleProperty("withProbe").isPresent) include(":probe")
+
+// Independent, dependency-free native smoke harness; never included in product builds.
+if (providers.gradleProperty("nativeReleaseTest").orNull == "true") include(":nativeprobe")
