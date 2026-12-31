@@ -25,8 +25,7 @@ def cold_start_baseline(shell, package, out):
     # Force-stop ONLY for the intentionally cold startup baseline, never for Quit validation.
     samples = []
     for _ in range(3):
-        shell(f"am force-stop {package}")
-        result = shell(f"am start -W -n {package}/.MainActivity")
+        result = shell(f"am start -S -W -n {package}/.MainActivity")
         time.sleep(3)
         samples.append({**parse_start(result), "pss_kib_after_3s": parse_pss(shell(f"dumpsys meminfo {package}"))})
     record(out, "cold-start", {"api": shell("getprop ro.build.version.sdk").strip(),
@@ -98,3 +97,12 @@ def assert_quit(shell, package, names, extra=lambda: True, settle=12):
         time.sleep(2)
         if not stopped():
             raise AssertionError("Quit did not stay stopped")
+
+def quickstep_wait_node(nodes):
+    """Return Wait only for the known emulator launcher ANR; never dismiss an app ANR."""
+    labels = [node.get("text", "") for node in nodes]
+    if "Quickstep isn't responding" not in labels:
+        return None
+    if any(label.endswith("isn't responding") and label != "Quickstep isn't responding" for label in labels):
+        return None
+    return next((node for node in nodes if node.get("text") == "Wait"), None)

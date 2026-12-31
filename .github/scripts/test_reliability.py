@@ -1,7 +1,7 @@
 import unittest
 import struct
 from unittest.mock import patch
-from reliability import assert_quit
+from reliability import assert_quit, quickstep_wait_node
 from reliability import parse_pss, parse_start, validate_layout, service_records
 
 
@@ -47,3 +47,10 @@ class ReliabilityTests(unittest.TestCase):
         with patch("reliability.time.sleep"):
             with self.assertRaisesRegex(AssertionError, "did not stay stopped"):
                 assert_quit(shell, "app", ("PlaybackService",))
+
+    def test_only_recover_known_launcher_dialog(self):
+        wait = {"text": "Wait", "bounds": "[10,10][20,20]"}
+        self.assertEqual(quickstep_wait_node([{"text": "Quickstep isn't responding"}, wait]), wait)
+        self.assertIsNone(quickstep_wait_node([{"text": "PBar isn't responding"}, wait]))
+        self.assertIsNone(quickstep_wait_node([{"text": "Quickstep isn't responding"}, {"text": "PBar isn't responding"}, wait]))
+        self.assertIsNone(quickstep_wait_node([{"text": "Quickstep isn't responding"}]))
