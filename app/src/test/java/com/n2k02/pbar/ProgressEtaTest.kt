@@ -67,4 +67,21 @@ class ProgressEtaTest {
         assertEquals("1:02:45", TimeText.clock(3_765_000L))
         assertEquals("0:00", TimeText.clock(-5L))
     }
+
+    @Test fun malformedLearnedPaceAndClockCannotPoisonFreshEstimate() {
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, -1.0, 0.0)) {
+            val eta = ProgressEta(bad)
+            eta.add(0,0)
+            assertNull(eta.remainingMs(0))
+            eta.add(1_000,1); eta.add(2_000,2); eta.add(3_000,3)
+            assertEquals(97_000L,eta.remainingMs(3_000))
+            eta.add(4_000,101)
+            assertEquals(96_000L,eta.remainingMs(4_000))
+            assertNull(eta.remainingMs(1_000))
+            eta.add(500,4)
+            assertNull(eta.remainingMs(500))
+        }
+        assertEquals(100.0,ProgressEta.learn(100.0,Double.NaN),0.0)
+        assertTrue(ProgressEta.learn(null,-1.0).isNaN())
+    }
 }

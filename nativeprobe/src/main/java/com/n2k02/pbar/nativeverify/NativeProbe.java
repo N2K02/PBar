@@ -56,5 +56,7 @@ public final class NativeProbe extends Instrumentation {
         check(((Long)rem.invoke(null,200.0,40,500L))==11500L,"ETA remaining");
         check(((Double)bridge.getMethod("etaLearn",double.class,double.class).invoke(null,100.0,200.0))==140.0,"ETA learning");
         check(((Long)rem.invoke(null,1.0,101,0L))==-1L,"invalid percent");
+        java.lang.reflect.Method guard=bridge.getMethod("etaRemaining",double.class,int.class,long.class);
+        check(((Long)guard.invoke(null,100.0,50,-1L))==-1L,"malformed ETA time");
     }
 }

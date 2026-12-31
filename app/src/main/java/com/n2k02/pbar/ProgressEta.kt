@@ -5,16 +5,18 @@ package com.n2k02.pbar
  * follows a slowing connection. [learnedMsPerPercent] is what earlier downloads of the same app
  * taught PBar on this phone; it gives a first estimate before this download has moved far.
  */
-internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
+internal class ProgressEta(learnedMsPerPercent: Double? = null) {
+    private val learnedMsPerPercent = learnedMsPerPercent?.takeIf { it.isFinite() && it > 0.0 }
     private var lastPercent = -1
     private var lastAt = 0L
     private var firstPercent = 0
     private var firstAt = 0L
     private var steps = 0
-    private var msPerPercent: Double? = learnedMsPerPercent
+    private var msPerPercent: Double? = this.learnedMsPerPercent
 
     fun add(nowMs: Long, percent: Int) {
-        if (lastPercent < 0 || percent < lastPercent) {
+        if (percent !in 0..100 || nowMs < 0L) return
+        if (lastPercent < 0 || percent < lastPercent || nowMs < lastAt) {
             // First reading, or the notification moved on to another file.
             firstPercent = percent
             firstAt = nowMs
@@ -24,12 +26,12 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
             val elapsed = nowMs - lastAt
             val delta = percent - lastPercent
             val old = msPerPercent
-            val native = if (NativeApp.AVAILABLE && (old == null || old.isFinite() && old >= 0.0)) {
+            val native = if (NativeApp.AVAILABLE && (old == null || old.isFinite() && old > 0.0)) {
                 try { NativeApp.etaUpdate(old ?: -1.0, elapsed, delta) } catch (_: LinkageError) { Double.NaN }
             } else Double.NaN
-            msPerPercent = if (native.isFinite()) native else {
+            msPerPercent = if (native.isFinite() && native > 0.0) native else {
                 val step = elapsed.toDouble() / delta
-                old?.let { it * 0.7 + step * 0.3 } ?: step
+                old?.takeIf { it.isFinite() && it > 0.0 }?.let { it * 0.7 + step * 0.3 } ?: step
             }
             steps++
         } else return
@@ -38,7 +40,8 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
     }
 
     fun remainingMs(nowMs: Long): Long? {
-        val speed = msPerPercent ?: return null
+        val speed = msPerPercent?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+        if (nowMs < lastAt) return null
         if (lastPercent < 0 || (steps < MIN_STEPS && learnedMsPerPercent == null)) return null
         if (NativeApp.AVAILABLE) {
             val native = try { NativeApp.etaRemaining(speed, lastPercent, nowMs - lastAt) } catch (_: LinkageError) { -1L }
@@ -52,7 +55,8 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
     /** The average pace of a download that was followed for most of its way, else null. */
     fun observedMsPerPercent(): Double? {
         val covered = lastPercent - firstPercent
-        return if (steps < MIN_STEPS || covered < MIN_COVERED) null else (lastAt - firstAt).toDouble() / covered
+        if (steps < MIN_STEPS || covered < MIN_COVERED || lastAt <= firstAt) return null
+        return ((lastAt - firstAt).toDouble() / covered).takeIf { it.isFinite() && it > 0.0 }
     }
 
     companion object {
@@ -60,7 +64,8 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
         private const val MIN_COVERED = 50
 
         fun learn(previous: Double?, observed: Double): Double {
-            if (NativeApp.AVAILABLE && observed.isFinite()) {
+            if (!observed.isFinite() || observed <= 0.0) return previous?.takeIf { it.isFinite() && it > 0.0 } ?: Double.NaN
+            if (NativeApp.AVAILABLE) {
                 val native = try { NativeApp.etaLearn(previous ?: Double.NaN, observed) } catch (_: LinkageError) { Double.NaN }
                 if (native.isFinite()) return native
             }
@@ -71,11 +76,11 @@ internal class ProgressEta(private val learnedMsPerPercent: Double? = null) {
 
 internal object TimeText {
     fun left(ms: Long): String {
-        val minutes = (ms + 30_000L) / 60_000L
+        val minutes = ms / 60_000L + if (ms % 60_000L >= 30_000L) 1L else 0L
         return when {
             ms < 60_000L -> "Less than a minute left"
             minutes < 60L -> "About $minutes min left"
-            else -> "About ${(minutes + 30) / 60} h left"
+            else -> "About ${minutes / 60 + if (minutes % 60 >= 30) 1 else 0} h left"
         }
     }
 

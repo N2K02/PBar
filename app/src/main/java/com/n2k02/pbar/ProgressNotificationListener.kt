@@ -543,7 +543,7 @@ class ProgressNotificationListener : NotificationListenerService() {
         activeProgress.add(sbn.key)
         val now = SystemClock.elapsedRealtime()
         val eta = if (timer || progress.indeterminate) null else etas.getOrPut(sbn.key) {
-            ProgressEta(prefs.getFloat("pace_" + sbn.packageName, 0f).toDouble().takeIf { it > 0.0 })
+            ProgressEta(prefs.getFloat("pace_" + sbn.packageName, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 })
         }
         eta?.add(now, progress.percent)
         if (!SignalChoice.mayShow(currentSignal(prefs), sbn.key, timer)) return
@@ -611,7 +611,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         etas.remove(key)?.observedMsPerPercent()?.let { observed ->
             val name = "pace_$source"
             val previous = prefs.getFloat(name, 0f).toDouble().takeIf { it > 0.0 }
-            prefs.edit().putFloat(name, ProgressEta.learn(previous, observed).toFloat()).apply()
+            val learned = ProgressEta.learn(previous, observed).toFloat()
+            if (learned.isFinite() && learned > 0f) prefs.edit().putFloat(name, learned).apply()
         }
         activeProgress.remove(key)
         if (key.isNotEmpty() && prefs.getBoolean("has_signal", false) &&
