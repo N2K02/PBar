@@ -22,6 +22,18 @@ class PBarEfficiencyLifecycleTest {
         assertTrue(listener.contains("if (::mediaSessions.isInitialized) {\n                refreshMediaSessions(currentMediaControllers())"))
     }
 
+    @Test fun repeatedMediaNotificationsReuseControllerForSameToken() {
+        val listener = source("ProgressNotificationListener.kt")
+        val remember = listener.substringAfter("private fun rememberNotificationSession(")
+            .substringBefore("private fun refreshMediaSessions(")
+        val existing = remember.indexOf("if (notificationControllers[sbn.key]?.sessionToken == token) return")
+        val registered = remember.indexOf("registeredControllers[token]?.controller")
+        val allocate = remember.indexOf("MediaController(this, token)")
+        assertTrue(existing >= 0 && registered > existing && allocate > registered)
+        assertTrue(remember.contains("if (controller != null) notificationControllers[sbn.key] = controller"))
+        assertTrue(listener.contains("notificationControllers.remove(sbn.key)"))
+    }
+
     @Test fun allListenerExitPathsReleaseTimersSessionsAndOverlay() {
         val listener = source("ProgressNotificationListener.kt")
         val cleanup = listener.substringAfter("private fun releaseResources()")
