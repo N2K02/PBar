@@ -65,7 +65,7 @@ def nodes():
 
 
 def find(label):
-    matches = [n for n in nodes() if label in (n.get("text"), n.get("content-desc"))]
+    matches = [n for n in nodes() if any((value or "").split("\n", 1)[0] == label for value in (n.get("text"), n.get("content-desc")))]
     # The bottom bar and the header can share a word; the last match is the one in the bar.
     return matches[-1] if matches else None
 
@@ -185,6 +185,32 @@ try:
     capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Settings","Quit"], ("Home", "PBar"))
     tap("Settings")
     capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Settings","Quit"], ("Settings", "PBar"))
+    wait_for("General", scroll=True)
+    wait_for("App", scroll=True)
+    tap("Appearance")
+    wait_for("Live preview", scroll=True)
+    screenshot("94-dark-large-appearance")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("Apps")
+    wait_for("Find apps automatically", scroll=True)
+    screenshot("95-dark-large-apps")
+    tap("Search apps")
+    shell("input text Probe")
+    time.sleep(2)
+    shell("input keyevent BACK")  # dismiss search keyboard while staying in Apps
+    time.sleep(1.5)
+    tap("Probe")  # synthetic helper already installed for the release progress smoke.
+    wait_for("Track progress", scroll=True)
+    wait_for("Customize app", scroll=True)
+    screenshot("95b-dark-large-customize-app")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("Permissions")
+    wait_for("Notification access", scroll=True)
+    screenshot("96-dark-large-permissions")
     tap("Home")
 finally:
     shell("settings put system font_scale 1.0")

@@ -36,12 +36,25 @@ class PBarLiveStatusContractTest {
         assertTrue(main.contains("LinearProgressIndicator("))
     }
 
+    @Test fun settingsGroupsKeepActualNavigationAndControls() {
+        val main = source("app/src/main/java/com/n2k02/pbar/MainActivity.kt")
+        for (title in listOf("General", "App", "Live preview", "Layout & position", "Colour", "Bar finish", "Tracking sources", "Screen behaviour", "Appearance", "Access")) {
+            assertTrue(main.contains("N2K02SettingsGroup(title = \"$title\")"))
+        }
+        assertTrue(main.contains("N2K02SettingsToggleRow(title = \"Find apps automatically\""))
+        assertTrue(main.contains("N2K02SettingsToggleRow(title = \"Track progress\""))
+        assertTrue(main.contains("N2K02DashboardSearchField("))
+        assertTrue(main.contains("N2K02SettingsDivider()"))
+        assertTrue(main.contains("Settings.ACTION_MANAGE_OVERLAY_PERMISSION"))
+        assertTrue(main.contains("Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+    }
+
     @Test fun sharedDashboardUsesVerifiedThemeArtifact() {
         val gradle = listOf(File("app/build.gradle.kts"), File("build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("0.1.0-exp-05d6fd1ad0ba"))
+        assertTrue(gradle.contains("0.1.0-exp-3139415ce1d1"))
         assertTrue(gradle.contains("strictly(themeVersion)"))
-        assertTrue(gradle.contains("f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"))
+        assertTrue(gradle.contains("426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"))
         assertTrue(gradle.contains("Triple(\"theme\", themeVersion, verifiedThemeSha256)"))
     }
 }

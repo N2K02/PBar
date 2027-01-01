@@ -14,10 +14,10 @@ class SettingsConsistencyContractTest {
         val menu = source.substringAfter("SettingsPage.MAIN -> {", "")
         assertTrue("Settings section missing", menu.isNotBlank())
         assertFalse("The header already names the page", menu.contains("Make PBar your own"))
-        assertTrue("Settings menu item is missing", menu.contains("headlineContent = { Text(\"Appearance\") }"))
-        assertTrue("Updates or diagnostic footer missing", menu.contains("headlineContent = { Text(\"About & updates\") }"))
-        val divider = menu.indexOf("HorizontalDivider()")
-        val update = menu.indexOf("headlineContent = { Text(\"About & updates\") }")
-        assertTrue("Divider must separate settings and diagnostic/update links", divider >= 0 && update > divider)
+        assertTrue("Settings menu item is missing", menu.contains("N2K02SettingsRow(title = \"Appearance\""))
+        assertTrue("Updates or diagnostic footer missing", menu.contains("N2K02SettingsRow(title = \"About & updates\""))
+        val divider = menu.indexOf("N2K02SettingsGroup(title = \"App\")")
+        val update = menu.indexOf("N2K02SettingsRow(title = \"About & updates\"")
+        assertTrue("App group contains update link separate from general settings", divider >= 0 && update > divider)
     }
 }
