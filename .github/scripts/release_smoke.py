@@ -152,6 +152,9 @@ if OLD_APK != "-":
     install(NEW_APK, "-r")
 else:
     install(NEW_APK)
+permissions=shell(f"dumpsys package {PACKAGE}")
+assert "android.permission.POST_NOTIFICATIONS" not in permissions,"Manual updater added an unwanted notification permission"
+assert "moe.shizuku.manager.permission.API_V23" not in permissions,"Manual updater added an unwanted Shizuku permission"
 for helper in HELPERS:
     install(helper, "-g")
 for command in CONFIG.get("setup", []):
