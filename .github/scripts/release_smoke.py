@@ -180,6 +180,8 @@ for number, path in enumerate(CONFIG["pages"], start=2):
         shell("input keyevent BACK")
         time.sleep(1.5)
 
+assert "Native progress session active" in adb("logcat", "-d", "-s", "PBar"), "Real notification did not use native ETA session"
+
 shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
 time.sleep(5)
 assert_healthy("rotation")

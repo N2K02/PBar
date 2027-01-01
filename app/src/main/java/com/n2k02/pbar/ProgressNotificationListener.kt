@@ -31,6 +31,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     /** Keys of notifications that show running progress now, and the pace of each. */
     private val activeProgress = mutableSetOf<String>()
     private val etas = mutableMapOf<String, ProgressEta>()
+    private var nativeEtaReported = false
     // The overlay lives here because Android binds and restarts this service itself.
     private var overlayController: OverlayController? = null
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -546,6 +547,10 @@ class ProgressNotificationListener : NotificationListenerService() {
             ProgressEta(prefs.getFloat("pace_" + sbn.packageName, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 })
         }
         eta?.add(now, progress.percent)
+        if (!nativeEtaReported && eta?.nativeApplied == true) {
+            nativeEtaReported = true
+            android.util.Log.i("PBar", "Native progress session active")
+        }
         if (!SignalChoice.mayShow(currentSignal(prefs), sbn.key, timer)) return
 
         // Apps repeat the same notification many times a second; an unchanged one needs no work.
@@ -569,7 +574,7 @@ class ProgressNotificationListener : NotificationListenerService() {
             .putString("signal_package", sbn.packageName)
             .putString("signal_title", title.ifBlank { sbn.packageName })
             .putString("signal_text", text)
-            .putLong("signal_ends_elapsed", eta?.remainingMs(now)?.let { now + it } ?: 0L)
+            .putLong("signal_ends_elapsed", eta?.endingAt(now) ?: 0L)
             .putLong("signal_updated", System.currentTimeMillis())
             .apply()
         sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))

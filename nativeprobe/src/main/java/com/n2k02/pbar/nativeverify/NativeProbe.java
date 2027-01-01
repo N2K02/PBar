@@ -66,6 +66,14 @@ public final class NativeProbe extends Instrumentation {
     }
     private static void verify(Class<?> bridge) throws Exception {
         check(((Double)bridge.getMethod("etaUpdate",double.class,long.class,int.class).invoke(null,100.0,1000L,5))==130.0,"ETA smoothing");
+        java.lang.reflect.Method session=bridge.getMethod("etaSessionAdd",long[].class,double.class,long.class,int.class);
+        long[] state={-1,0,0,0,0,Double.doubleToRawLongBits(Double.NaN)};
+        for(int p=0;p<=80;p++) check(((Integer)session.invoke(null,state,Double.NaN,p*1000L,p))==1,"native ETA session");
+        check(state[0]==80&&state[4]==80&&Double.longBitsToDouble(state[5])==1000.0,"native ETA complete session");
+        check(((Long)bridge.getMethod("etaSessionRemaining",long[].class,long.class,boolean.class).invoke(null,state,80500L,false))==19500L,"session query");
+        check(((Double)bridge.getMethod("etaSessionObserved",long[].class).invoke(null,state))==1000.0,"session observed");
+        check(((Integer)session.invoke(null,state,500.0,10L,0))==1&&state[0]==0&&state[4]==0&&Double.longBitsToDouble(state[5])==500.0,"ETA clock/restart");
+        check(((Integer)session.invoke(null,new long[5],Double.NaN,0L,0))==-1,"ETA malformed snapshot");
         java.lang.reflect.Method rem=bridge.getMethod("etaRemaining",double.class,int.class,long.class);
         check(((Long)rem.invoke(null,200.0,40,500L))==11500L,"ETA remaining");
         check(((Double)bridge.getMethod("etaLearn",double.class,double.class).invoke(null,100.0,200.0))==140.0,"ETA learning");

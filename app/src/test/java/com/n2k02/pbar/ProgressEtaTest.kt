@@ -84,4 +84,27 @@ class ProgressEtaTest {
         assertEquals(100.0,ProgressEta.learn(100.0,Double.NaN),0.0)
         assertTrue(ProgressEta.learn(null,-1.0).isNaN())
     }
+    @Test fun nativeSessionMatchesPortableAcrossRestartsAndStalls() {
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)
+        val random = java.util.Random(139)
+        for (seed in listOf(null, 1000.0, Double.NaN, Double.MAX_VALUE)) {
+            val a = ProgressEta(seed)
+            val b = ProgressEta(seed, useNative = false)
+            var now = 0L
+            var percent = 0
+            repeat(10_000) {
+                when(random.nextInt(15)) {
+                    0 -> now = 0
+                    1 -> percent = -1
+                    2 -> percent = 101
+                    3 -> percent = 0
+                    else -> { now += random.nextInt(2000); percent = (percent + random.nextInt(4)).coerceIn(0,100) }
+                }
+                a.add(now,percent); b.add(now,percent)
+                assertEquals(b.remainingMs(now),a.remainingMs(now))
+                assertEquals(b.endingAt(now),a.endingAt(now))
+                assertEquals(b.observedMsPerPercent(),a.observedMsPerPercent())
+            }
+        }
+    }
 }

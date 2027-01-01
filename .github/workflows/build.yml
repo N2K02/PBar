@@ -96,11 +96,9 @@ jobs:
           else
             echo "VERSION_SUFFIX=" >> "$GITHUB_ENV"
           fi
-          prev=""
-          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' "$range" | head -40)
-          [ -n "$changes" ] || changes="- Initial release and maintenance"
+          channel=Stable
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then channel=Experimental; fi
+          changes=$(python3 .github/scripts/release_notes.py RELEASE_NOTES.md "$channel")
           {
             echo "## PBar $ver"
             echo "Version code: $VERSION_CODE"

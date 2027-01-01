@@ -14,6 +14,9 @@ public final class NativeApp {
     public static native long planFrame(int flags, long now, long demoStarted, int progress,
         long timerRemaining, long timerDuration, long timerAnchor,
         long mediaPosition, long mediaDuration, long mediaAnchor, float speed, float correction, long correctionAnchor, int pixels);
+    public static native long etaSessionRemaining(long[] state, long now, boolean seeded);
+    public static native double etaSessionObserved(long[] state);
+    public static native int etaSessionAdd(long[] state, double learned, long now, int percent);
     public static native double etaUpdate(double old, long elapsed, int delta);
     public static native long etaRemaining(double speed, int percent, long elapsed);
     public static native double etaLearn(double previous, double observed);

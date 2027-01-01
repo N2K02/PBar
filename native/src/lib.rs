@@ -216,3 +216,84 @@ pub extern "C" fn timer_tick_plan(remaining:i64,anchor:i64,total:i64,now:i64,int
         assert_eq!(timer_tick_plan(i64::MAX,i64::MIN,i64::MAX,i64::MAX,1)>>32,100);
     }
 }
+
+// The caller owns six primitive words: no native handle, allocation, or lifetime race.
+// Each transition validates the entire snapshot before committing a replacement.
+fn eta_session(state: &mut [i64; 6], learned: f64, now: i64, percent: i32) -> Option<()> {
+    let [last, at, first, first_at, steps, bits] = *state;
+    let speed = f64::from_bits(bits as u64);
+    if !(-1..=100).contains(&last) || !(0..=100).contains(&first) || at < 0 ||
+        first_at < 0 || first_at > at || !(0..=100).contains(&steps) ||
+        (!speed.is_nan() && (!speed.is_finite() || speed <= 0.0)) ||
+        (!learned.is_nan() && (!learned.is_finite() || learned <= 0.0)) { return None; }
+    if !(0..=100).contains(&percent) || now < 0 { return Some(()); }
+    let p = i64::from(percent);
+    if last < 0 || p < last || now < at {
+        *state = [p, now, p, now, 0, learned.to_bits() as i64];
+    } else if p > last && now > at {
+        let next = update(if speed.is_nan() { -1.0 } else { speed }, now-at, (p-last) as i32)?;
+        *state = [p, now, first, first_at, steps.checked_add(1)?, next.to_bits() as i64];
+    }
+    Some(())
+}
+
+/// SAFETY: JNI supplies exactly six aligned initialized writable i64 words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eta_session_add(state: *mut i64, learned: f64, now: i64, percent: i32) -> i32 {
+    if state.is_null() {return -1;}
+    let state = unsafe { &mut *state.cast::<[i64;6]>() };
+    if eta_session(state, learned, now, percent).is_some() {1} else {-1}
+}
+
+#[cfg(test)]
+mod eta_session_tests {
+    use super::*;
+    #[test] fn state_reset_seed_duplicate_and_malformed() {
+        let nan=f64::NAN;
+        let mut s=[-1,0,0,0,0,nan.to_bits() as i64];
+        for p in 0..=80 { assert_eq!(eta_session(&mut s,nan,p as i64*1000,p),Some(())); }
+        assert_eq!(s[0..5],[80,80000,0,0,80]);
+        assert_eq!(f64::from_bits(s[5] as u64),1000.0);
+        let copy=s; eta_session(&mut s,nan,81000,80); assert_eq!(copy,s);
+        eta_session(&mut s,nan,81000,101); assert_eq!(copy,s);
+        eta_session(&mut s,500.0,100,0); assert_eq!(s,[0,100,0,100,0,500.0f64.to_bits() as i64]);
+        s[3]=101; let copy=s; assert_eq!(eta_session(&mut s,nan,200,1),None); assert_eq!(copy,s);
+    }
+}
+
+// Complete ETA query (including confidence and clock), and completion-learning
+// evidence from the same native session snapshot.
+fn session_remaining(state:&[i64;6], now:i64, seeded: bool)->Option<i64>{
+    let [last,at,_,_,steps,bits]=*state;
+    if at<0 || now<at || !(0..=100).contains(&last) || !(0..=100).contains(&steps) || (!seeded&&steps<3){return None}
+    remaining(f64::from_bits(bits as u64),last as i32,now-at)
+}
+fn session_observed(state:&[i64;6])->Option<f64>{
+    let [last,at,first,first_at,steps,_]=*state;
+    if !(0..=100).contains(&last)||!(0..=100).contains(&first)||first_at<0||at<=first_at||steps<3||steps>100||last-first<50{return None}
+    Some((at-first_at) as f64/(last-first) as f64)
+}
+/// SAFETY: JNI supplies six aligned initialized readable i64 words.
+#[unsafe(no_mangle)]pub unsafe extern "C" fn eta_session_remaining(state:*const i64, now:i64,seeded:i32)->i64{
+    if state.is_null()||!(0..=1).contains(&seeded){return -2}
+    session_remaining(unsafe{&*state.cast::<[i64;6]>()},now,seeded==1).unwrap_or(-1)
+}
+/// SAFETY: JNI supplies six aligned initialized readable i64 words.
+#[unsafe(no_mangle)]pub unsafe extern "C" fn eta_session_observed(state:*const i64)->f64{
+    if state.is_null(){return -1.0}
+    session_observed(unsafe{&*state.cast::<[i64;6]>()}).unwrap_or(f64::NAN)
+}
+#[cfg(test)]mod eta_query_tests{
+    use super::*;
+    #[test]fn evidence(){
+        let state=[80,80000,0,0,80,1000.0f64.to_bits() as i64];
+        assert_eq!(session_remaining(&state,80500,false),Some(19500));
+        assert_eq!(session_remaining(&state,900000,false),Some(1000));
+        assert_eq!(session_remaining(&state,100,false),None);
+        assert_eq!(session_observed(&state),Some(1000.0));
+        let mut state=state;state[4]=2;
+        assert_eq!(session_remaining(&state,80000,false),None);
+        assert_eq!(session_remaining(&state,80000,true),Some(20000));
+        assert_eq!(session_observed(&state),None);
+    }
+}
