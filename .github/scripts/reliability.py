@@ -106,3 +106,24 @@ def quickstep_wait_node(nodes):
     if any(label.endswith("isn't responding") and label != "Quickstep isn't responding" for label in labels):
         return None
     return next((node for node in nodes if node.get("text") == "Wait"), None)
+
+
+def app_card_title_node(nodes, package, label):
+    """Identify a real clickable app card, never typed search text/IME suggestions."""
+    candidates = {}
+    for card in nodes:
+        if card.get("package") != package or card.get("clickable") != "true" or card.get("enabled") != "true":
+            continue
+        descendants = list(card.iter("node"))
+        if any(node.get("class") == "android.widget.EditText" for node in descendants):
+            continue
+        for node in descendants:
+            if (node.get("package") == package and node.get("class") == "android.widget.TextView"
+                    and node.get("text") == label and node.get("enabled") == "true"):
+                match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+                if match:
+                    x1, y1, x2, y2 = map(int, match.groups())
+                    if x1 < x2 and y1 < y2:
+                        candidates[id(node)] = node
+    # Never guess between two different installed app cards with the same label.
+    return next(iter(candidates.values())) if len(candidates) == 1 else None

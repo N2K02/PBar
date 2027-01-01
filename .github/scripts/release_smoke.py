@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from reliability import capture_layout, cold_start_baseline, quickstep_wait_node
+from reliability import capture_layout, cold_start_baseline, quickstep_wait_node, app_card_title_node
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -111,6 +111,20 @@ def tap(label):
     time.sleep(2)
 
 
+def tap_app_card(label):
+    for _ in range(8):
+        node = app_card_title_node(nodes(), PACKAGE, label)
+        if node is not None:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+            shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+            time.sleep(2)
+            return
+        width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
+        shell(f"input swipe {width // 2} {height * 7 // 10} {width // 2} {height * 3 // 10} 350")
+        time.sleep(1.5)
+    screenshot("missing-app-card")
+    raise SystemExit(f"Actual installed app card {label!r} is not visible/selectable")
+
 def launch(settle=8):
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(settle)
@@ -200,7 +214,9 @@ try:
     time.sleep(2)
     shell("input keyevent BACK")  # dismiss search keyboard while staying in Apps
     time.sleep(1.5)
-    tap("Probe")  # synthetic helper already installed for the release progress smoke.
+    wait_for("Home")  # bottom navigation is visible again after dismissing IME
+    wait_for("Search apps", scroll=True)
+    tap_app_card("Probe")  # synthetic helper; the typed value is not an app card.
     wait_for("Track progress", scroll=True)
     wait_for("Customize app", scroll=True)
     screenshot("95b-dark-large-customize-app")

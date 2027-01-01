@@ -2,7 +2,7 @@ import unittest
 import struct
 from unittest.mock import patch
 from reliability import assert_quit, quickstep_wait_node
-from reliability import parse_pss, parse_start, validate_layout, service_records
+from reliability import parse_pss, parse_start, validate_layout, service_records, app_card_title_node
 
 
 class ReliabilityTests(unittest.TestCase):
@@ -54,3 +54,20 @@ class ReliabilityTests(unittest.TestCase):
         self.assertIsNone(quickstep_wait_node([{"text": "PBar isn't responding"}, wait]))
         self.assertIsNone(quickstep_wait_node([{"text": "Quickstep isn't responding"}, {"text": "PBar isn't responding"}, wait]))
         self.assertIsNone(quickstep_wait_node([{"text": "Quickstep isn't responding"}]))
+
+
+    def test_app_card_never_matches_typed_search_text_or_ime(self):
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(
+            '<hierarchy><node package="app" clickable="true" enabled="true">'
+            '<node package="app" class="android.widget.EditText" text="Probe" enabled="true" bounds="[0,0][100,50]"/>'
+            '</node><node package="ime" class="android.widget.TextView" clickable="true" enabled="true" text="Probe" bounds="[0,100][100,150]"/>'
+            '</hierarchy>')
+        self.assertIsNone(app_card_title_node(list(root.iter("node")), "app", "Probe"))
+        card = ET.fromstring(
+            '<node package="app" clickable="true" enabled="true"><node package="app" class="android.widget.TextView" '
+            'text="Probe" enabled="true" bounds="[10,60][90,90]"/></node>')
+        root.append(card)
+        self.assertIs(app_card_title_node(list(root.iter("node")), "app", "Probe"), card[0])
+        root.append(ET.fromstring(ET.tostring(card)))
+        self.assertIsNone(app_card_title_node(list(root.iter("node")), "app", "Probe"))
