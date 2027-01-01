@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from reliability import capture_layout, cold_start_baseline, quickstep_wait_node, app_card_title_node
+from reliability import capture_layout, cold_start_baseline, quickstep_wait_node, app_card_title_node, owned_palette_ready
 from neutral_screenshot import assert_neutral_dark, platform_roles, assert_system_selected, assert_actual_progress_role, two_system_palettes
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
@@ -52,6 +52,30 @@ def assert_healthy(step):
 
 def screenshot(name):
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+
+def owned_screenshot(name):
+    # Actual prior signed screenshots 01-start had an unrelated Quickstep ANR
+    # scrim covering PBar. Never treat dimmed pixels as palette evidence; only
+    # recover the exact known launcher dialog and re-check tested app health.
+    for _ in range(5):
+        assert_healthy("before owned palette screenshot")
+        visible=nodes()
+        dialog=quickstep_wait_node(visible)
+        if dialog is not None:
+            x1,y1,x2,y2=map(int,re.findall(r"\d+",dialog.get("bounds")))
+            shell(f"input tap {(x1+x2)//2} {(y1+y2)//2}")
+            time.sleep(3)
+            launch(3)
+            continue
+        if any((n.get("text") or "").endswith("isn't responding") for n in visible):
+            raise AssertionError("Unexpected ANR dialog, cannot prove owned screenshot")
+        activity=shell("dumpsys activity activities")
+        if owned_palette_ready(visible,activity,PACKAGE):
+            screenshot(name)
+            return
+        time.sleep(2)
+    screenshot(name+"-not-owned")
+    raise AssertionError("Actual PBar palette screen never became unobscured")
 
 
 def nodes():
@@ -164,12 +188,12 @@ adb("logcat", "-c", check=False)
 shell("cmd uimode night no")
 launch()
 assert_healthy("release build starts after the update")
-screenshot("01-start")
+owned_screenshot("01-start")
 assert_system_selected(OUT / "01-start.png",platform_roles(PACKAGE))
 def palette_capture(index):
     launch(3); tap("Home")
     name=f"01-palette-{index}"
-    screenshot(name)
+    owned_screenshot(name)
     return OUT/(name+".png")
 two_system_palettes(PACKAGE,palette_capture)
 launch(3)
@@ -177,7 +201,7 @@ launch(3)
 # Fresh test install has no per-app/global override. Demo uses the fallback
 # shared system role and must render a real horizontal overlay at the top edge.
 tap("Settings"); tap("Appearance"); tap("Test progress for 10 seconds")
-screenshot("01b-system-progress-light")
+owned_screenshot("01b-system-progress-light")
 assert_actual_progress_role(OUT / "01b-system-progress-light.png",platform_roles(PACKAGE)["primary"])
 tap("Home")
 time.sleep(10) # demo expires before normal notification regression fixtures
@@ -219,23 +243,25 @@ shell("settings put system font_scale 1.3")
 try:
     time.sleep(4)
     tap("Home")
+    owned_screenshot("92-dark-large-home")
     capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Settings","Quit"], ("Home", "PBar"))
     tap("Settings")
+    owned_screenshot("93-dark-large-settings")
     capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Settings","Quit"], ("Settings", "PBar"))
     wait_for("General", scroll=True)
     wait_for("App", scroll=True)
     tap("Appearance")
     wait_for("Live preview", scroll=True)
-    screenshot("94-dark-large-appearance")
+    owned_screenshot("94-dark-large-appearance")
     tap("Test progress for 10 seconds")
-    screenshot("94b-system-progress-dark")
+    owned_screenshot("94b-system-progress-dark")
     assert_actual_progress_role(OUT / "94b-system-progress-dark.png",platform_roles(PACKAGE)["primary"])
     time.sleep(10)
     shell("input keyevent BACK")
     time.sleep(1.5)
     tap("Apps")
     wait_for("Find apps automatically", scroll=True)
-    screenshot("95-dark-large-apps")
+    owned_screenshot("95-dark-large-apps")
     tap("Search apps")
     shell("input text Probe")
     time.sleep(2)
@@ -246,19 +272,19 @@ try:
     tap_app_card("Probe")  # synthetic helper; the typed value is not an app card.
     wait_for("Track progress", scroll=True)
     wait_for("Customize app", scroll=True)
-    screenshot("95b-dark-large-customize-app")
+    owned_screenshot("95b-dark-large-customize-app")
     shell("input keyevent BACK")
     time.sleep(1.5)
     shell("input keyevent BACK")
     time.sleep(1.5)
     tap("Permissions")
     wait_for("Notification access", scroll=True)
-    screenshot("96-dark-large-permissions")
+    owned_screenshot("96-dark-large-permissions")
     shell("input keyevent BACK")
     time.sleep(1.5)
     tap("About & updates")
     wait_for("Experimental updates", scroll=True)
-    screenshot("97-dark-neutral-updates")
+    owned_screenshot("97-dark-neutral-updates")
     roles = platform_roles(PACKAGE)
     for page in ("92-dark-large-home", "93-dark-large-settings", "94-dark-large-appearance",
                  "95-dark-large-apps", "95b-dark-large-customize-app", "96-dark-large-permissions"):

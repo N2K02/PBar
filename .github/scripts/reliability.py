@@ -127,3 +127,14 @@ def app_card_title_node(nodes, package, label):
                         candidates[id(node)] = node
     # Never guess between two different installed app cards with the same label.
     return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
+def owned_palette_ready(nodes, activity, package):
+    if any((n.get("text") or "").endswith("isn't responding") for n in nodes):
+        return False
+    active=set()
+    for line in activity.splitlines():
+        if re.match(r"^\s*(?:mResumedActivity|topResumedActivity)\s*[:=]",line):
+            match=re.search(r"(?:^|\s)([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/[^\s}]+",line)
+            if match:active.add(match.group(1))
+    return active=={package} and any(n.get("package")==package for n in nodes)

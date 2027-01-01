@@ -2,7 +2,7 @@ import unittest
 import struct
 from unittest.mock import patch
 from reliability import assert_quit, quickstep_wait_node
-from reliability import parse_pss, parse_start, validate_layout, service_records, app_card_title_node
+from reliability import parse_pss, parse_start, validate_layout, service_records, app_card_title_node, owned_palette_ready
 
 
 class ReliabilityTests(unittest.TestCase):
@@ -55,6 +55,15 @@ class ReliabilityTests(unittest.TestCase):
         self.assertIsNone(quickstep_wait_node([{"text": "Quickstep isn't responding"}, {"text": "PBar isn't responding"}, wait]))
         self.assertIsNone(quickstep_wait_node([{"text": "Quickstep isn't responding"}]))
 
+
+    def test_palette_screen_requires_actual_unobscured_resumed_owner(self):
+        activity="  topResumedActivity=ActivityRecord{abc u0 app/.Main t1}"
+        nodes=[{"package":"app","text":"Home"}]
+        self.assertTrue(owned_palette_ready(nodes,activity,"app"))
+        self.assertFalse(owned_palette_ready(nodes,activity.replace("app/","app.other/"),"app"))
+        self.assertFalse(owned_palette_ready(nodes,activity.replace("topResumedActivity","mLastPausedActivity"),"app"))
+        self.assertFalse(owned_palette_ready(nodes+[{"text":"Quickstep isn't responding"}],activity,"app"))
+        self.assertFalse(owned_palette_ready([{"package":"other"}],activity,"app"))
 
     def test_app_card_never_matches_typed_search_text_or_ime(self):
         import xml.etree.ElementTree as ET

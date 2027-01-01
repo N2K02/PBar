@@ -55,7 +55,7 @@ configurations.configureEach {
 }
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") { version { strictly("0.1.0-exp-11a68d0c2f74") } }
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -76,7 +76,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified exact experimental artifact is exempt from the stable minimum.
-            if (version == "0.1.0-exp-f5b2db900457") return@forEach
+            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -107,7 +107,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-f5b2db900457").forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-11a68d0c2f74").forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -124,8 +124,8 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
 val verifiedThemeSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
-val verifiedUpdaterVersion = "0.1.0-exp-f5b2db900457"
-val verifiedUpdaterSha256 = "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"
+val verifiedUpdaterVersion = "0.1.0-exp-11a68d0c2f74"
+val verifiedUpdaterSha256 = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
 val verifiedNetworkCoreVersion = "0.1.0-exp-0da0bf8b156e"
 val verifiedNetworkCoreSha256 = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") {
