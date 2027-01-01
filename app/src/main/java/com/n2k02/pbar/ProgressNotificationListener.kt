@@ -648,16 +648,15 @@ class ProgressNotificationListener : NotificationListenerService() {
         val notification = sbn.notification ?: return null
         val extras = notification.extras ?: return null
         val timer = isGoogleTimerNotification(sbn)
-        return ProgressRules.read(
+        return ProgressRules.readNotification(
             max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0),
             progress = extras.getInt(Notification.EXTRA_PROGRESS, 0),
             indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
             ongoing = sbn.isOngoing,
             progressCategory = notification.category == Notification.CATEGORY_PROGRESS,
-            textPercent = ProgressRules.percentIn(texts(extras)),
             timer = timer,
             timerPercent = if (timer) parseGoogleTimerProgress(sbn) else null,
-        )
+        ) { texts(extras) }
     }
 
     /** Reading the posted notifications fails while Android is unbinding the listener. */

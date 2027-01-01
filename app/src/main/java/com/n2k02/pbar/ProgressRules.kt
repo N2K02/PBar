@@ -9,6 +9,27 @@ internal object ProgressRules {
     fun percentIn(texts: List<String>): Int? =
         texts.firstNotNullOfOrNull { percentPattern.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
 
+    /** Single native pass over the notification's bounded UTF-16 texts and numeric progress.
+     * Don't even extract titles/messages when the structured fields are authoritative. */
+    fun readNotification(max: Int, progress: Int, indeterminate: Boolean, ongoing: Boolean,
+                         progressCategory: Boolean, timer: Boolean, timerPercent: Int?,
+                         native: Boolean = true, texts: () -> List<String>): ReadProgress? {
+        val needsText = !timer && !indeterminate && max <= 0 && (ongoing || progressCategory)
+        val fields = if (needsText) texts() else emptyList()
+        if (native && NativeApp.AVAILABLE && fields.size <= 16 && fields.all { it.length <= 4096 }) {
+            val flags = (if (indeterminate) 1 else 0) or (if (ongoing) 2 else 0) or
+                (if (progressCategory) 4 else 0) or (if (timer) 8 else 0) or (if (timerPercent != null) 16 else 0)
+            val result = try { NativeApp.readProgress(max, progress, flags, timerPercent ?: 0, fields.toTypedArray()) }
+                catch (_: LinkageError) { -2 }
+            when (result) {
+                -1 -> return null
+                101 -> return ReadProgress(0, true)
+                in 0..100 -> return ReadProgress(result, false)
+            }
+        }
+        return read(max, progress, indeterminate, ongoing, progressCategory, percentIn(fields), timer, timerPercent)
+    }
+
     /**
      * Null when the notification shows no running progress.
      * - A finished one ("100%", no longer ongoing) must not leave a full bar behind.
@@ -27,7 +48,7 @@ internal object ProgressRules {
         if (timer) return ReadProgress(timerPercent?.coerceIn(0, 100) ?: 0, timerPercent == null)
         if (indeterminate) return ReadProgress(0, true)
         val percent = when {
-            max > 0 -> (progress.toLong() * 100L / max).toInt().coerceIn(0, 100)
+            max > 0 -> (progress.toLong() * 100L / max).coerceIn(0L, 100L).toInt()
             textPercent != null && (ongoing || progressCategory) -> textPercent.coerceIn(0, 100)
             else -> return null
         }

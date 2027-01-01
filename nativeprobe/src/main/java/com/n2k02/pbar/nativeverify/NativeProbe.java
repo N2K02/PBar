@@ -58,5 +58,10 @@ public final class NativeProbe extends Instrumentation {
         check(((Long)rem.invoke(null,1.0,101,0L))==-1L,"invalid percent");
         java.lang.reflect.Method guard=bridge.getMethod("etaRemaining",double.class,int.class,long.class);
         check(((Long)guard.invoke(null,100.0,50,-1L))==-1L,"malformed ETA time");
+        java.lang.reflect.Method read=bridge.getMethod("readProgress",int.class,int.class,int.class,int.class,String[].class);
+        check(((Integer)read.invoke(null,0,0,2,0,new String[]{"01%", "250%, 42 %"}))==42,"bounded native notification text parsing");
+        check(((Integer)read.invoke(null,1,Integer.MAX_VALUE,2,0,new String[]{}))==100,"saturating structured progress");
+        check(((Integer)read.invoke(null,0,0,32,0,new String[]{}))==-2,"malformed flags");
+        check(((Integer)read.invoke(null,0,0,2,0,new String[]{new String(new char[4097])}))==-2,"oversize text");
     }
 }
