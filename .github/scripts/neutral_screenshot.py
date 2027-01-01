@@ -12,6 +12,7 @@ import subprocess
 import json
 import shlex
 import time
+import math
 
 
 DARK_ROLES = {16, 23, 28, 32, 37, 45, 54}
@@ -166,7 +167,7 @@ def platform_roles(package):
     # or private user data; no production diagnostic code.
     aliases = {"primary":"n2k02_control_accent", "selected":"n2k02_selected_container",
                "on_selected":"n2k02_on_selected_container", "background":"n2k02_window_background",
-               "surface":"n2k02_surface_container", "on_surface":"n2k02_on_surface",
+               "surface":"n2k02_surface_container", "header_surface":"n2k02_surface", "on_surface":"n2k02_on_surface",
                "on_surface_variant":"n2k02_on_surface_variant"}
     result={}
     for key,name in aliases.items():
@@ -202,13 +203,52 @@ def assert_region_color(path, region, expected, minimum_pixels=20, minimum_fract
         raise AssertionError(f"{path.name}: actual overlay/widget region has {hits} expected-role pixels, require {required}")
     print(f"Verified actual role in {path.name}: {hits} pixels",flush=True)
 
-def assert_actual_progress_role(path, expected):
-    raw=path.read_bytes()
-    width,height=struct.unpack(">II",raw[16:24])
-    run=sample_png(raw,region=(0,0,width,max(1,height//12)),horizontal_run=expected)
+def parse_max_overlay_opacity(text):
+    # Android defaults to 0.8 when this global setting is absent.
+    # https://developer.android.com/reference/android/view/WindowManager.LayoutParams
+    if text.strip() == "null":
+        return .8
+    try:
+        value = float(text)
+    except ValueError:
+        raise AssertionError("Invalid platform maximum obscuring opacity") from None
+    if not math.isfinite(value) or not 0 < value <= 1:
+        raise AssertionError("Invalid platform maximum obscuring opacity")
+    return value
+
+
+def platform_max_overlay_opacity():
+    result = subprocess.run(["adb", "shell", "settings", "get", "global",
+        "maximum_obscuring_opacity_for_touch"], capture_output=True, text=True,
+        timeout=20, check=True)
+    return parse_max_overlay_opacity(result.stdout)
+
+
+def composite_progress(primary, background, opacity):
+    return tuple(round(fg * opacity + bg * (1 - opacity))
+                 for fg, bg in zip(primary, background))
+
+
+def assert_actual_progress_role(path, platform, opacity):
+    raw = path.read_bytes()
+    width, height = struct.unpack(">II", raw[16:24])
+    # A non-touchable application overlay is composited by Android. The fresh
+    # fixture uses nominal 100% paint opacity; do not mistake header text for
+    # the actual progress bar or assume an opaque overlay on Android 12+.
+    # Establish the underlay independently using the adjacent status-bar strip,
+    # requiring that it matches an actual known shared surface role.
+    below = sample_png(raw, region=(0, height//80, width, height//50))["region"]
+    background, count = below.most_common(1)[0]
+    if background not in (platform["background"], platform["header_surface"]) or count < .85*sum(below.values()):
+        raise AssertionError(f"{path.name}: unexpected underlying surface {background}")
+    expected = composite_progress(platform["primary"], background, opacity)
+    if expected == background:
+        raise AssertionError("Progress foreground indistinguishable from background")
+    run = sample_png(raw, region=(0, 0, width, max(1, height//80)), horizontal_run=expected)
     if run < int(width*.12):
-        raise AssertionError(f"{path.name}: no actual horizontal system-color progress fill ({run}px)")
-    print(f"Verified actual progress overlay role: {run}px",flush=True)
+        raise AssertionError(f"{path.name}: no actual composited top progress fill {expected} ({run}px)")
+    print(f"Verified actual progress overlay role: {expected}, {run}px, platform opacity={opacity}", flush=True)
+
 
 def two_system_palettes(package, capture):
     """Apply two synthetic AOSP Monet seeds on a disposable emulator only.

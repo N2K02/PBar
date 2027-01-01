@@ -16,7 +16,8 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertNotEqual(validated, stable)
         self.assertNotIn("## Stable", validated)
         self.assertNotIn("## Experimental", stable)
-        self.assertGreaterEqual(len(validated.splitlines()), 3)
+        if validated != "No user-facing changes; verification-only build.":
+            self.assertGreaterEqual(len(validated.splitlines()), 3)
         build = (ROOT / ".github/workflows/build.yml").read_text()
         self.assertIn("python3 .github/scripts/release_notes.py RELEASE_NOTES.md", build)
         self.assertIn("What's new", build)
@@ -46,6 +47,16 @@ class PublicReleaseContract(unittest.TestCase):
             for a,b in ((good,invalid),(invalid,good)):
                 with self.assertRaises(ValueError):
                     release_notes.validate(both(a,b),"Experimental")
+
+    def test_verification_only_experimental_notes(self):
+        import release_notes
+        marker = b"No user-facing changes; verification-only build."
+        good = b"- Fixed: A\n- Improved: B\n- Changed: C"
+        both = lambda exp, stable: b"## Experimental\n"+exp+b"\n\n## Stable\n"+stable
+        self.assertEqual(marker.decode(), release_notes.validate(both(marker, good), "Experimental"))
+        for invalid in (both(good,marker), both(marker+b" extra",good)):
+            with self.assertRaises(ValueError):
+                release_notes.validate(invalid, "Experimental")
 
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):

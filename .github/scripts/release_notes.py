@@ -13,7 +13,9 @@ def validate(raw: bytes, channel: str) -> str:
     sections = re.fullmatch(r"## Experimental\n(.+?)\n\n## Stable\n(.+)", text, re.DOTALL)
     if not sections:
         raise ValueError("Separate Experimental and Stable release notes are required")
-    for section in sections.groups():
+    for index, section in enumerate(sections.groups()):
+        if index == 0 and section == "No user-facing changes; verification-only build.":
+            continue
         lines = section.split("\n")
         if not 3 <= len(lines) <= 8:
             raise ValueError("Use 3–8 user-facing bullets per channel")

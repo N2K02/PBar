@@ -14,7 +14,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from reliability import capture_layout, cold_start_baseline, quickstep_wait_node, app_card_title_node, owned_palette_ready
-from neutral_screenshot import assert_neutral_dark, platform_roles, assert_system_selected, assert_actual_progress_role, two_system_palettes
+from neutral_screenshot import assert_neutral_dark, platform_roles, assert_system_selected, assert_actual_progress_role, platform_max_overlay_opacity, two_system_palettes
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -202,7 +202,7 @@ launch(3)
 # shared system role and must render a real horizontal overlay at the top edge.
 tap("Settings"); tap("Appearance"); tap("Test progress for 10 seconds")
 owned_screenshot("01b-system-progress-light")
-assert_actual_progress_role(OUT / "01b-system-progress-light.png",platform_roles(PACKAGE)["primary"])
+assert_actual_progress_role(OUT / "01b-system-progress-light.png",platform_roles(PACKAGE), platform_max_overlay_opacity())
 tap("Home")
 time.sleep(10) # demo expires before normal notification regression fixtures
 
@@ -255,7 +255,7 @@ try:
     owned_screenshot("94-dark-large-appearance")
     tap("Test progress for 10 seconds")
     owned_screenshot("94b-system-progress-dark")
-    assert_actual_progress_role(OUT / "94b-system-progress-dark.png",platform_roles(PACKAGE)["primary"])
+    assert_actual_progress_role(OUT / "94b-system-progress-dark.png",platform_roles(PACKAGE), platform_max_overlay_opacity())
     time.sleep(10)
     shell("input keyevent BACK")
     time.sleep(1.5)
