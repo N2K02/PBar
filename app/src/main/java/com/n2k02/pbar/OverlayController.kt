@@ -232,7 +232,40 @@ class OverlayController(private val host: Context) {
         /** The next step of a moving bar. Only one may wait: each draw plans the one after it. */
         private val nextStep = Runnable { invalidate() }
 
+        private var thermalFlags = 0
+        private var unsubscribeThermal: (() -> Unit)? = null
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (Build.VERSION.SDK_INT >= 29 && unsubscribeThermal == null) {
+                unsubscribeThermal = runCatching { subscribeThermal() }.getOrNull()
+            }
+        }
+
+        @android.annotation.TargetApi(29)
+        private fun subscribeThermal(): () -> Unit {
+            val manager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            var active = true
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                if (active) {
+                    val next = OverlayFramePlanner.thermalFlags(status)
+                    if (next != thermalFlags) {
+                        thermalFlags = next
+                        if (animationAllowed) invalidate()
+                    }
+                }
+            }
+            manager.addThermalStatusListener(context.mainExecutor, listener)
+            return {
+                active = false
+                manager.removeThermalStatusListener(listener)
+            }
+        }
+
         override fun onDetachedFromWindow() {
+            runCatching { unsubscribeThermal?.invoke() }
+            unsubscribeThermal = null
+            thermalFlags = 0
             removeCallbacks(nextStep)
             super.onDetachedFromWindow()
         }
@@ -316,7 +349,7 @@ class OverlayController(private val host: Context) {
             removeCallbacks(nextStep)
             val now = SystemClock.elapsedRealtime()
             val demo = demoActive(now)
-            val flags = (if (demo) OverlayFramePlanner.DEMO else 0) or
+            val flags = thermalFlags or (if (demo) OverlayFramePlanner.DEMO else 0) or
                 (if (timerActive) OverlayFramePlanner.TIMER else 0) or (if (media) OverlayFramePlanner.MEDIA else 0) or
                 (if (mediaPlaying) OverlayFramePlanner.PLAYING else 0) or (if (indeterminate) OverlayFramePlanner.INDETERMINATE else 0) or
                 (if (signal) OverlayFramePlanner.SIGNAL else 0) or (if (animationAllowed) OverlayFramePlanner.ANIMATION else 0)

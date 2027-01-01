@@ -9,6 +9,7 @@ internal object OverlayFramePlanner {
     const val INDETERMINATE = 16
     const val SIGNAL = 32
     const val ANIMATION = 64
+    fun thermalFlags(status: Int) = if (status in 0..6) status shl 7 else 0
     private const val CORRECTION_MS = 650L
     private const val DEMO_MS = 10_000L
 
@@ -59,7 +60,13 @@ internal object OverlayFramePlanner {
             ProgressFramePacer.nextDelayMs(demo,indeterminate,media && playing && ProgressFramePacer.mediaAdvancing(display,safeSpeed),
                 mediaDuration,safeSpeed,timer && ProgressFramePacer.timerAdvancing(display),timerDuration,pixels,correcting)
         } else null
-        return (display.toRawBits().toLong() shl 32) or ((delay?.toInt() ?: -1).toLong() and 0xffffffffL)
+        val paced = delay?.coerceAtLeast(when (flags ushr 7) {
+            2 -> 66L
+            3 -> 125L
+            in 4..6 -> 500L
+            else -> 33L
+        })
+        return (display.toRawBits().toLong() shl 32) or ((paced?.toInt() ?: -1).toLong() and 0xffffffffL)
     }
     fun progress(plan:Long):Float = Float.fromBits((plan ushr 32).toInt())
     fun delay(plan:Long):Long? = plan.toInt().takeIf { it >= 0 }?.toLong()

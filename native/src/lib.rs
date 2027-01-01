@@ -93,7 +93,7 @@ fn frame_elapsed(now:i64,anchor:i64)->i64{now.saturating_sub(anchor).max(0)}
 #[allow(clippy::too_many_arguments)]
 fn frame_plan(flags:i32,now:i64,demo_started:i64,progress:i32,timer_remaining:i64,timer_duration:i64,timer_anchor:i64,
  media_position:i64,media_duration:i64,media_anchor:i64,speed:f32,correction:f32,correction_anchor:i64,pixels:i32)->i64 {
-    if !(0..=127).contains(&flags){return -1;}
+    if !(0..=1023).contains(&flags) || flags >> 7 == 7{return -1;}
     let (demo,timer,media,playing,indeterminate,signal,animation)=(flags&1!=0,flags&2!=0,flags&4!=0,flags&8!=0,flags&16!=0,flags&32!=0,flags&64!=0);
     let speed=if speed.is_finite(){speed.clamp(-4.,4.)}else{1.};let correction=if correction.is_finite(){correction}else{0.};
     let display=if demo {(frame_elapsed(now,demo_started) as f32*100./10000.).clamp(0.,100.)}
@@ -109,6 +109,16 @@ fn frame_plan(flags:i32,now:i64,demo_started:i64,progress:i32,timer_remaining:i6
             if duration>0.{delay=((duration/pixels.max(1)as f64)as i64).clamp(33,1000)as i32;}
         }
     }
+    // Android thermal status is delivered by callback, never polled per draw.
+    // Only slow scheduled frames. A sleeping or completed bar must stay idle.
+    if delay > 0 {
+        delay = delay.max(match flags >> 7 {
+            2 => 66,       // moderate
+            3 => 125,      // severe
+            4..=6 => 500,  // critical through shutdown
+            _ => 33,
+        });
+    }
     ((display.to_bits() as u64)<<32|delay as u32 as u64)as i64
 }
 #[allow(clippy::too_many_arguments)]
@@ -120,7 +130,19 @@ fn frame_plan(flags:i32,now:i64,demo_started:i64,progress:i32,timer_remaining:i6
 use super::*;
 fn values(p:i64)->(f32,i32){(f32::from_bits((p as u64>>32)as u32),p as i32)}
 #[test]fn endpoints_and_screen_gates(){let f=4|8|32|64;assert_eq!(values(frame_plan(f,1000,0,0,0,0,0,1000,1000,0,1.,0.,0,1080)),(100.,-1));assert_eq!(values(frame_plan(f,1000,0,0,0,0,0,0,1000,0,-1.,0.,0,1080)),(0.,-1));assert_eq!(values(frame_plan(f&!64,0,0,0,0,0,0,0,1000,0,1.,0.,0,100)),(0.,-1));}
-#[test]fn timers_and_correction(){assert_eq!(values(frame_plan(2|32|64,1500,0,0,1000,1000,1000,0,0,0,1.,0.,0,100)),(50.,33));assert_eq!(values(frame_plan(4|8|32|64,1325,0,0,0,0,0,1000,2000,1000,1.,100.,1000,100)),(68.75,33));assert_eq!(frame_plan(128,0,0,0,0,0,0,0,0,0,0.,0.,0,1),-1);}
+#[test]
+fn thermal_limits_preserve_progress_idle_and_slow_frames() {
+    for (status, expected) in [33,33,66,125,500,500,500].into_iter().enumerate() {
+        let frame = |enabled, pixels| values(frame_plan(
+            ((status as i32) << 7) | 2 | 32 | enabled, 1500, 0, 0,
+            1000, 1000, 1000, 0, 0, 0, 1., 0., 0, pixels));
+        assert_eq!(frame(64,100), (50.,expected));
+        assert_eq!(frame(0,100), (50.,-1));
+        assert_eq!(frame(64,1), (50.,1000));
+    }
+    assert_eq!(frame_plan(7<<7,0,0,0,0,0,0,0,0,0,0.,0.,0,1), -1);
+}
+#[test]fn timers_and_correction(){assert_eq!(values(frame_plan(2|32|64,1500,0,0,1000,1000,1000,0,0,0,1.,0.,0,100)),(50.,33));assert_eq!(values(frame_plan(4|8|32|64,1325,0,0,0,0,0,1000,2000,1000,1.,100.,1000,100)),(68.75,33));assert_eq!(frame_plan(1024,0,0,0,0,0,0,0,0,0,0.,0.,0,1),-1);}
 }
 
 // Bounded UTF-16 Clock sort-key parser: single scan, no token/string allocations.
