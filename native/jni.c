@@ -29,3 +29,8 @@ JNIEXPORT jint JNICALL Java_com_n2k02_pbar_NativeApp_readProgress(JNIEnv *env,jc
  }
  return notification_read_progress(max,progress,flags,timer,text);
 }
+
+extern int64_t overlay_frame_plan(int32_t,int64_t,int64_t,int32_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,float,float,int64_t,int32_t);
+JNIEXPORT jlong JNICALL Java_com_n2k02_pbar_NativeApp_planFrame(JNIEnv *env,jclass cls,jint flags,jlong now,jlong demo,jint progress,jlong remaining,jlong timerDuration,jlong timerAnchor,jlong mediaPosition,jlong mediaDuration,jlong mediaAnchor,jfloat speed,jfloat correction,jlong correctionAnchor,jint pixels){
+ (void)env;(void)cls;return overlay_frame_plan(flags,now,demo,progress,remaining,timerDuration,timerAnchor,mediaPosition,mediaDuration,mediaAnchor,speed,correction,correctionAnchor,pixels);
+}

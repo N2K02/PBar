@@ -12,17 +12,18 @@ class OverlayAnimationEfficiencyTest {
             File("app/src/main/java/com/n2k02/pbar/OverlayController.kt")
         ).first { it.exists() }
         val source = file.readText()
-        assertTrue(source.contains("ProgressFramePacer.nextDelayMs("))
+        assertTrue(source.contains("OverlayFramePlanner.plan("))
         assertTrue(source.contains("if (nextDelay != null) postDelayed(nextStep, nextDelay)"))
         // Every draw plans the next one, so each has to drop the one still waiting.
         assertFalse(source.contains("postInvalidateDelayed("))
-        assertTrue(source.substringAfter("override fun onDraw(").substringBefore("currentProgress()")
+        assertTrue(source.substringAfter("override fun onDraw(").substringBefore("OverlayFramePlanner.plan(")
             .contains("removeCallbacks(nextStep)"))
         assertTrue(source.contains("animationAllowed = screenInteractive"))
-        assertTrue(source.contains("animationAllowed && (demoActive()"))
+        assertTrue(source.contains("else if (animationAllowed)"))
+        assertTrue(source.contains("if (animationAllowed) OverlayFramePlanner.ANIMATION"))
         assertTrue(source.contains("Intent.ACTION_SCREEN_OFF -> { fullscreen = false; screenInteractive = false }"))
         assertTrue(source.contains("Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT ->"))
         assertFalse(source.contains("postInvalidateOnAnimation()"))
-        assertTrue(source.contains("media && mediaPlaying && mediaDurationMs > 0L"))
+        assertTrue(source.contains("if (mediaPlaying) OverlayFramePlanner.PLAYING"))
     }
 }

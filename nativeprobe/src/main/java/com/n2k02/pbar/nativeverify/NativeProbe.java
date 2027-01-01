@@ -63,5 +63,10 @@ public final class NativeProbe extends Instrumentation {
         check(((Integer)read.invoke(null,1,Integer.MAX_VALUE,2,0,new String[]{}))==100,"saturating structured progress");
         check(((Integer)read.invoke(null,0,0,32,0,new String[]{}))==-2,"malformed flags");
         check(((Integer)read.invoke(null,0,0,2,0,new String[]{new String(new char[4097])}))==-2,"oversize text");
+        java.lang.reflect.Method frame=bridge.getMethod("planFrame",int.class,long.class,long.class,int.class,long.class,long.class,long.class,long.class,long.class,long.class,float.class,float.class,long.class,int.class);
+        long planned=(Long)frame.invoke(null,108,1000L,0L,0,0L,0L,0L,1000L,1000L,0L,1f,0f,0L,1080);
+        check(Float.intBitsToFloat((int)(planned>>>32))==100f && (int)planned==-1,"native media endpoint stops redraws");
+        planned=(Long)frame.invoke(null,98,1500L,0L,0,1000L,1000L,1000L,0L,0L,0L,1f,0f,0L,100);
+        check(Float.intBitsToFloat((int)(planned>>>32))==50f && (int)planned==33,"native timer frame/pacing");
     }
 }

@@ -37,8 +37,8 @@ class OverlayController(private val host: Context) {
     private var screenInteractive = (host.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
     private var receiverRegistered = false
     private var demoStartedAt = 0L
-    private fun demoActive() = demoStartedAt > 0L &&
-        SystemClock.elapsedRealtime() - demoStartedAt < TEST_DURATION_MS
+    private fun demoActive(now: Long = SystemClock.elapsedRealtime()) = demoStartedAt > 0L &&
+        now - demoStartedAt < TEST_DURATION_MS
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -247,7 +247,7 @@ class OverlayController(private val host: Context) {
             ).coerceAtLeast(0L)
             val nextDuration = prefs.getLong("signal_duration", 0L).coerceAtLeast(0L)
             val nextPlaying = prefs.getBoolean("signal_playing", false)
-            val nextSpeed = prefs.getFloat("signal_speed", 1f).coerceIn(-4f, 4f)
+            val nextSpeed = prefs.getFloat("signal_speed", 1f).takeIf(Float::isFinite)?.coerceIn(-4f, 4f) ?: 1f
             val playerAnchor = prefs.getLong("signal_anchor_elapsed", 0L)
             val now = SystemClock.elapsedRealtime()
             val previousPosition = interpolatedMediaPosition(now)
@@ -305,36 +305,24 @@ class OverlayController(private val host: Context) {
             invalidate()
         }
 
-        private fun interpolatedMediaPosition(now: Long): Float {
-            if (!media || mediaDurationMs <= 0L) return 0f
-            val elapsed = if (mediaPlaying) (now - mediaAnchorElapsed).coerceAtLeast(0L) else 0L
-            val raw = mediaPositionMs + elapsed * mediaSpeed
-            val remainingCorrection = if (mediaPlaying)
-                positionCorrectionMs * (1f - (now - correctionAnchorElapsed).coerceAtLeast(0L) / 650f)
-                    .coerceIn(0f, 1f)
-            else 0f
-            return (raw + remainingCorrection).coerceIn(0f, mediaDurationMs.toFloat())
-        }
-
-        private fun currentProgress(): Float {
-            val now = SystemClock.elapsedRealtime()
-            if (demoActive()) return ((now - demoStartedAt) * 100f / TEST_DURATION_MS).coerceIn(0f, 100f)
-            if (timerActive && timerDurationMs > 0L && timerAnchorElapsed > 0L) {
-                val remaining = (timerRemainingMs - (now - timerAnchorElapsed).coerceAtLeast(0L))
-                    .coerceIn(0L, timerDurationMs)
-                return 100f * (timerDurationMs - remaining).toFloat() / timerDurationMs
-            }
-            if (media && mediaDurationMs > 0L)
-                return interpolatedMediaPosition(now) * 100f / mediaDurationMs
-            return progress.toFloat()
-        }
+        private fun interpolatedMediaPosition(now: Long): Float = if (media)
+            OverlayFramePlanner.mediaPosition(now,mediaPositionMs,mediaDurationMs,mediaAnchorElapsed,
+                mediaPlaying,mediaSpeed,positionCorrectionMs,correctionAnchorElapsed) else 0f
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             // A player's report draws the bar as well. Without this, every report would leave one more
             // row of redraws running beside the others, until the bar is drawn in every frame.
             removeCallbacks(nextStep)
-            val displayProgress = currentProgress()
+            val now = SystemClock.elapsedRealtime()
+            val demo = demoActive(now)
+            val flags = (if (demo) OverlayFramePlanner.DEMO else 0) or
+                (if (timerActive) OverlayFramePlanner.TIMER else 0) or (if (media) OverlayFramePlanner.MEDIA else 0) or
+                (if (mediaPlaying) OverlayFramePlanner.PLAYING else 0) or (if (indeterminate) OverlayFramePlanner.INDETERMINATE else 0) or
+                (if (signal) OverlayFramePlanner.SIGNAL else 0) or (if (animationAllowed) OverlayFramePlanner.ANIMATION else 0)
+            val plan = OverlayFramePlanner.plan(flags,now,demoStartedAt,progress,timerRemainingMs,timerDurationMs,timerAnchorElapsed,
+                mediaPositionMs,mediaDurationMs,mediaAnchorElapsed,mediaSpeed,positionCorrectionMs,correctionAnchorElapsed,maxOf(width,height))
+            val displayProgress = OverlayFramePlanner.progress(plan)
             paint.style = Paint.Style.FILL
             // Keep the inactive track subtle so the coloured, played portion stands out.
             paint.color = Color.argb(opacity * (if (emphasiseProgress) 40 else 80) / 255, 150, 150, 150)
@@ -370,25 +358,13 @@ class OverlayController(private val host: Context) {
                     }
                 }
             }
-            if (demoStartedAt > 0L && !demoActive()) {
+            if (demoStartedAt > 0L && !demo) {
                 // The preview never modifies real signals; resume the original overlay state.
                 demoStartedAt = 0L
                 post { render() }
-            } else if (animationAllowed && (demoActive() || (signal && (indeterminate ||
-                (media && mediaPlaying && mediaDurationMs > 0L) ||
-                (timerActive && timerDurationMs > 0L))))) {
-                // Media and timers interpolate from elapsed time already, so
-                // repaint only as quickly as displayed pixels can change.
-                // Indeterminate and demo animation retain their 30fps cap.
-                val correcting = media && mediaPlaying && positionCorrectionMs != 0f &&
-                    SystemClock.elapsedRealtime() - correctionAnchorElapsed < 650L
-                val nextDelay = ProgressFramePacer.nextDelayMs(
-                    demo = demoActive(), indeterminate = indeterminate,
-                    mediaPlaying = media && mediaPlaying && ProgressFramePacer.mediaAdvancing(displayProgress, mediaSpeed),
-                    mediaDurationMs = mediaDurationMs, mediaSpeed = mediaSpeed,
-                    timerActive = timerActive && ProgressFramePacer.timerAdvancing(displayProgress), timerDurationMs = timerDurationMs,
-                    pixelLength = maxOf(width, height), correctingPosition = correcting
-                )
+            } else if (animationAllowed) {
+                // Planner treats endpoints/screen-off as no next frame, same clock as displayed progress.
+                val nextDelay = OverlayFramePlanner.delay(plan)
                 if (nextDelay != null) postDelayed(nextStep, nextDelay)
             }
         }
