@@ -19,7 +19,7 @@ class SystemPaletteRegressionTest(unittest.TestCase):
         self.assertEqual(.75, parse_max_overlay_opacity(".75"))
         for bad in ("nan", "inf", "0", "-1", "1.1", "bad"):
             with self.assertRaises(AssertionError): parse_max_overlay_opacity(bad)
-        roles = {"primary": (73,93,146), "background": (250,248,255), "header_surface": (240,240,240)}
+        roles = {"primary": (73,93,146), "background": (250,248,255)}
         blend = composite_progress(roles["primary"], roles["background"], .8)
         self.assertEqual((108,124,168), blend)
         def png(color, fill_width=50, top=0, backdrop=roles["background"]):
@@ -35,6 +35,10 @@ class SystemPaletteRegressionTest(unittest.TestCase):
             image=Path(d)/"actual.png"
             image.write_bytes(png(blend))
             assert_actual_progress_role(image,roles,.8)
+            dark={"primary":(169,189,249), "background":(16,16,16)}
+            dark_blend=composite_progress(dark["primary"], (23,23,23), .8)
+            image.write_bytes(png(dark_blend,backdrop=(23,23,23)))
+            assert_actual_progress_role(image,dark,.8)
             for bad in (png(roles["primary"]),png(blend,fill_width=5),png(blend,top=40),png(blend,backdrop=(255,255,255))):
                 image.write_bytes(bad)
                 with self.assertRaises(AssertionError): assert_actual_progress_role(image,roles,.8)

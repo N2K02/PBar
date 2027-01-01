@@ -167,7 +167,7 @@ def platform_roles(package):
     # or private user data; no production diagnostic code.
     aliases = {"primary":"n2k02_control_accent", "selected":"n2k02_selected_container",
                "on_selected":"n2k02_on_selected_container", "background":"n2k02_window_background",
-               "surface":"n2k02_surface_container", "header_surface":"n2k02_surface", "on_surface":"n2k02_on_surface",
+               "surface":"n2k02_surface_container", "on_surface":"n2k02_on_surface",
                "on_surface_variant":"n2k02_on_surface_variant"}
     result={}
     for key,name in aliases.items():
@@ -239,7 +239,14 @@ def assert_actual_progress_role(path, platform, opacity):
     # requiring that it matches an actual known shared surface role.
     below = sample_png(raw, region=(0, height//80, width, height//50))["region"]
     background, count = below.most_common(1)[0]
-    if background not in (platform["background"], platform["header_surface"]) or count < .85*sum(below.values()):
+    # PBar's actual themed windowBackground is a retained XML resource.
+    # R8 resource shrinking removes the unused XML alias for the Compose
+    # surface, so never require its existence. Exact pinned neutral dark
+    # Compose surface #171717 is also legitimate beneath the status bar.
+    allowed_underlay = {platform["background"]}
+    if platform["background"] == (16, 16, 16):
+        allowed_underlay.add((23, 23, 23))
+    if background not in allowed_underlay or count < .85*sum(below.values()):
         raise AssertionError(f"{path.name}: unexpected underlying surface {background}")
     expected = composite_progress(platform["primary"], background, opacity)
     if expected == background:
