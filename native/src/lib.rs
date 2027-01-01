@@ -122,3 +122,97 @@ fn values(p:i64)->(f32,i32){(f32::from_bits((p as u64>>32)as u32),p as i32)}
 #[test]fn endpoints_and_screen_gates(){let f=4|8|32|64;assert_eq!(values(frame_plan(f,1000,0,0,0,0,0,1000,1000,0,1.,0.,0,1080)),(100.,-1));assert_eq!(values(frame_plan(f,1000,0,0,0,0,0,0,1000,0,-1.,0.,0,1080)),(0.,-1));assert_eq!(values(frame_plan(f&!64,0,0,0,0,0,0,0,1000,0,1.,0.,0,100)),(0.,-1));}
 #[test]fn timers_and_correction(){assert_eq!(values(frame_plan(2|32|64,1500,0,0,1000,1000,1000,0,0,0,1.,0.,0,100)),(50.,33));assert_eq!(values(frame_plan(4|8|32|64,1325,0,0,0,0,0,1000,2000,1000,1.,100.,1000,100)),(68.75,33));assert_eq!(frame_plan(128,0,0,0,0,0,0,0,0,0,0.,0.,0,1),-1);}
 }
+
+// Bounded UTF-16 Clock sort-key parser: single scan, no token/string allocations.
+// Uncommon Unicode number/space representations defer to Kotlin's exact legacy parsing.
+fn clock_value(mut text: &[u16]) -> Result<i64,i32> {
+    if text.iter().any(|&c| c > 127) { return Err(-1); }
+    while text.first().is_some_and(|&c| matches!(c,9..=13|28..=32)) { text = &text[1..]; }
+    while text.last().is_some_and(|&c| matches!(c,9..=13|28..=32)) { text = &text[..text.len()-1]; }
+    let mut value=0i64;
+    let mut fields=0;
+    for part in text.split(|&c| c==58) {
+        fields+=1;
+        if fields>3||part.is_empty(){return Err(0);}
+        let (negative, digits)=match part[0] {45=>(true,&part[1..]),43=>(false,&part[1..]),_=>(false,part)};
+        if digits.is_empty(){return Err(0);}
+        let mut component=0i64;
+        for &digit in digits {
+            if !(48..=57).contains(&digit){return Err(0);}
+            component=component.checked_mul(10).and_then(|v| v.checked_sub(i64::from(digit-48))).ok_or(0)?;
+        }
+        if !negative {component=component.checked_neg().ok_or(0)?;}
+        value=value.checked_mul(60).and_then(|v|v.checked_add(component)).ok_or(0)?;
+    }
+    value.checked_mul(1000).ok_or(0)
+}
+fn timer_key(text: &[u16]) -> Result<[i64;3],i32> {
+    if text.len()>4096{return Err(0);}
+    if !text.windows(7).any(|w|w==[82,85,78,78,73,78,71]){return Err(0);}
+    let (mut remaining,mut total)=(None,None);
+    for field in text.split(|&c|c==124) {
+        if remaining.is_none() {
+            if let Some(i)=field.iter().position(|&c|c==0x23f3){remaining=Some(clock_value(&field[i+1..])?);}
+        }
+        if total.is_none() {
+            if let Some(i)=field.iter().position(|&c|c==0x03a3){total=Some(clock_value(&field[i+1..])?);}
+        }
+        if remaining.is_some()&&total.is_some(){break;}
+    }
+    let remaining=remaining.ok_or(0)?;let total=total.ok_or(0)?;
+    if remaining<0||total<=0{return Err(0);}
+    let elapsed=total-remaining.min(total);
+    let percent=(i128::from(elapsed)*100/i128::from(total)) as i64;
+    Ok([remaining,total,percent])
+}
+// SAFETY: JNI validates lengths and provides distinct fixed stack arrays.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn parse_timer_key(text:*const u16,n:usize,out:*mut i64,m:usize)->i32{
+    if text.is_null()||out.is_null()||n>4096||m!=3{return -1;}
+    match timer_key(unsafe{core::slice::from_raw_parts(text,n)}){
+        Ok(result)=>{unsafe{core::slice::from_raw_parts_mut(out,m)}.copy_from_slice(&result);1},
+        Err(status)=>status,
+    }
+}
+#[cfg(test)]mod timer_key_tests{
+    use super::*;
+    fn parse(s:&str)->Result<[i64;3],i32>{timer_key(&s.encode_utf16().collect::<Vec<_>>())}
+    #[test]fn timing_and_first_marker(){
+        assert_eq!(parse("RUNNING|⏳1:20|Σ2:00"),Ok([80000,120000,33]));
+        assert_eq!(parse("x|RUNNING|Σ2:01:00|⏳1:01:00|⏳0"),Ok([3660000,7260000,49]));
+        assert_eq!(parse("RUNNING|⏳10|Σ5"),Ok([10000,5000,0]));
+        assert_eq!(parse("RUNNING|⏳0|Σ5"),Ok([0,5000,100]));
+    }
+    #[test]fn malformed_no_wrap(){
+        for bad in ["RUNNING|⏳9223372036854775807|Σ2","RUNNING|⏳0|Σ0","RUNNING|⏳1:-99|Σ5","RUNNING|⏳x|⏳1|Σ5","STOPPED|⏳1|Σ5","RUNNING|⏳1:2:3:4|Σ5"]{assert_eq!(parse(bad),Err(0),"{bad}");}
+        assert_eq!(parse("RUNNING|⏳١|Σ5"),Err(-1));
+        assert_eq!(parse("RUNNING|⏳0|Σ9223372036854775"),Ok([0,9223372036854775000,100]));
+        assert_eq!(parse(&"x".repeat(4097)),Err(0));
+    }
+}
+
+// Same packed representation as the frame planner's delay, with an exact integer percent.
+#[unsafe(no_mangle)]
+pub extern "C" fn timer_tick_plan(remaining:i64,anchor:i64,total:i64,now:i64,interactive:i32)->i64{
+    if !(0..=1).contains(&interactive){return -1;}
+    let remaining=(remaining.max(0)-frame_elapsed(now,anchor)).max(0);
+    let elapsed=if total>0{total-remaining.min(total)}else{0};
+    let percent=if total>0{(i128::from(elapsed)*100/i128::from(total)) as i32}else{0};
+    let delay=if interactive==1&&remaining>0&&total>0{
+        let next=total as f64*f64::from(percent.min(99)+1)/100.;
+        ((next-elapsed as f64)as i64).clamp(1000,30000) as i32
+    }else{-1};
+    ((percent as u64)<<32|delay as u32 as u64)as i64
+}
+#[cfg(test)]mod timer_tick_tests{
+    use super::*;
+    #[test]fn active_dark_and_finished(){
+        let plan=timer_tick_plan(20000,5000,20000,18000,1);
+        assert_eq!((plan>>32,plan as i32),(65,1000));
+        let plan=timer_tick_plan(20000,5000,20000,18000,0);
+        assert_eq!((plan>>32,plan as i32),(65,-1));
+        let plan=timer_tick_plan(20000,5000,20000,30000,1);
+        assert_eq!((plan>>32,plan as i32),(100,-1));
+        assert_eq!(timer_tick_plan(i64::MAX,i64::MIN,i64::MAX,i64::MAX,1)>>32,100);
+    }
+}

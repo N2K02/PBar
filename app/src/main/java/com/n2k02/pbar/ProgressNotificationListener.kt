@@ -42,9 +42,9 @@ class ProgressNotificationListener : NotificationListenerService() {
     private val timerTicker = object : Runnable {
         override fun run() {
             if (!refreshGate.interactive) return
-            val remaining = TimerTickPolicy.remainingAt(timerRemainingAtStart, timerStartElapsed, SystemClock.elapsedRealtime())
-            val total = timerTotalMs
-            val percent = if (total > 0L) (((total - remaining).coerceIn(0L, total) * 100L) / total).toInt() else 0
+            val tick = TimerTickPolicy.plan(timerRemainingAtStart, timerStartElapsed, timerTotalMs,
+                SystemClock.elapsedRealtime(), refreshGate.interactive)
+            val percent = TimerTickPolicy.percent(tick)
             val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
             if (isQuitRequested() ||
                 prefs.getString("signal_package", null) != timerPackage ||
@@ -59,7 +59,7 @@ class ProgressNotificationListener : NotificationListenerService() {
                     .putBoolean("signal_indeterminate", false).apply()
                 sendBroadcast(Intent(ACTION_SIGNAL).setPackage(packageName))
             }
-            val next = TimerTickPolicy.nextReportDelayMs(remaining, total, refreshGate.interactive)
+            val next = TimerTickPolicy.delay(tick)
             if (next != null) timerHandler.postDelayed(this, next)
             else stopTimerTicker()
         }
@@ -533,8 +533,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         }
         if (!prefs.getBoolean(if (timer) "show_for_timers" else "show_for_downloads", true)) return
 
-        val timerDurations = parseGoogleTimerDurations(sbn)
-        val progress = readProgress(sbn)
+        val timerState = if (timer) TimerNotification.parse(n.sortKey.orEmpty()) else null
+        val progress = if (timer) ReadProgress(timerState?.percent ?: 0, timerState == null) else readProgress(sbn)
         if (progress == null) {
             // "Download complete" often replaces the running notification under the same key.
             finishProgress(sbn.key, sbn.packageName, prefs)
@@ -573,7 +573,7 @@ class ProgressNotificationListener : NotificationListenerService() {
             .putLong("signal_updated", System.currentTimeMillis())
             .apply()
         sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
-        if (timer && timerDurations != null) startTimerTicker(sbn.packageName, timerDurations.first, timerDurations.second)
+        if (timer && timerState != null) startTimerTicker(sbn.packageName, timerState.remainingMs, timerState.totalMs)
         else if (timer) stopTimerTicker()
     }
 
@@ -655,7 +655,7 @@ class ProgressNotificationListener : NotificationListenerService() {
             ongoing = sbn.isOngoing,
             progressCategory = notification.category == Notification.CATEGORY_PROGRESS,
             timer = timer,
-            timerPercent = if (timer) parseGoogleTimerProgress(sbn) else null,
+            timerPercent = if (timer) TimerNotification.parse(notification.sortKey.orEmpty())?.percent else null,
         ) { texts(extras) }
     }
 
@@ -703,31 +703,6 @@ class ProgressNotificationListener : NotificationListenerService() {
         if (sbn.packageName != "com.google.android.deskclock") return false
         val key = sbn.notification.sortKey.orEmpty()
         return key.contains("RUNNING")
-    }
-
-    private fun parseGoogleTimerDurations(sbn: StatusBarNotification): Pair<Long, Long>? {
-        if (!isGoogleTimerNotification(sbn)) return null
-        val fields = sbn.notification.sortKey.orEmpty().split("|")
-        val remaining = fields.firstOrNull { it.contains("⏳") }?.substringAfter("⏳")?.let(::parseClockMillis) ?: return null
-        val total = fields.firstOrNull { it.contains("Σ") }?.substringAfter("Σ")?.let(::parseClockMillis) ?: return null
-        if (total <= 0L || remaining < 0L) return null
-        return remaining to total
-    }
-
-    private fun parseGoogleTimerProgress(sbn: StatusBarNotification): Int? {
-        val (remaining, total) = parseGoogleTimerDurations(sbn) ?: return null
-        return (((total - remaining).coerceIn(0L, total) * 100L) / total).toInt()
-    }
-
-    private fun parseClockMillis(value: String): Long? {
-        val parts = value.trim().split(":").map { it.toLongOrNull() ?: return null }
-        if (parts.isEmpty() || parts.size > 3) return null
-        val seconds = when (parts.size) {
-            1 -> parts[0]
-            2 -> parts[0] * 60 + parts[1]
-            else -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-        }
-        return seconds * 1000L
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {

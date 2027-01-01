@@ -77,6 +77,15 @@ public final class NativeProbe extends Instrumentation {
         check(((Integer)read.invoke(null,1,Integer.MAX_VALUE,2,0,new String[]{}))==100,"saturating structured progress");
         check(((Integer)read.invoke(null,0,0,32,0,new String[]{}))==-2,"malformed flags");
         check(((Integer)read.invoke(null,0,0,2,0,new String[]{new String(new char[4097])}))==-2,"oversize text");
+        java.lang.reflect.Method timer=bridge.getMethod("parseTimer",String.class,long[].class);
+        long[] time=new long[3];
+        check(((Integer)timer.invoke(null,"RUNNING|⏳1:20|Σ2:00",time))==1 &&
+            java.util.Arrays.equals(time,new long[]{80000,120000,33}),"native timer full parse");
+        check(((Integer)timer.invoke(null,"RUNNING|⏳9223372036854775807|Σ5",time))==0,"native timer overflow rejected");
+        check(((Integer)timer.invoke(null,"RUNNING|⏳1|Σ2",new long[2]))==-1,"native timer shape rejected");
+        java.lang.reflect.Method tick=bridge.getMethod("planTimerTick",long.class,long.class,long.class,long.class,boolean.class);
+        long dark=(Long)tick.invoke(null,20000L,5000L,20000L,18000L,false);
+        check(dark>>>32==65 && (int)dark==-1,"native timer catches up without dark scheduling");
         java.lang.reflect.Method frame=bridge.getMethod("planFrame",int.class,long.class,long.class,int.class,long.class,long.class,long.class,long.class,long.class,long.class,float.class,float.class,long.class,int.class);
         long planned=(Long)frame.invoke(null,108,1000L,0L,0,0L,0L,0L,1000L,1000L,0L,1f,0f,0L,1080);
         check(Float.intBitsToFloat((int)(planned>>>32))==100f && (int)planned==-1,"native media endpoint stops redraws");

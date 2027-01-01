@@ -34,3 +34,19 @@ extern int64_t overlay_frame_plan(int32_t,int64_t,int64_t,int32_t,int64_t,int64_
 JNIEXPORT jlong JNICALL Java_com_n2k02_pbar_NativeApp_planFrame(JNIEnv *env,jclass cls,jint flags,jlong now,jlong demo,jint progress,jlong remaining,jlong timerDuration,jlong timerAnchor,jlong mediaPosition,jlong mediaDuration,jlong mediaAnchor,jfloat speed,jfloat correction,jlong correctionAnchor,jint pixels){
  (void)env;(void)cls;return overlay_frame_plan(flags,now,demo,progress,remaining,timerDuration,timerAnchor,mediaPosition,mediaDuration,mediaAnchor,speed,correction,correctionAnchor,pixels);
 }
+
+extern int32_t parse_timer_key(const uint16_t*,size_t,int64_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_n2k02_pbar_NativeApp_parseTimer(JNIEnv *env,jclass cls,jstring key,jlongArray output){
+ (void)cls;if(!key||!output||(*env)->GetArrayLength(env,output)!=3)return -1;
+ jsize n=(*env)->GetStringLength(env,key);if(n<0||n>4096)return -1;
+ jchar text[4096];int64_t state[3];(*env)->GetStringRegion(env,key,0,n,text);
+ if((*env)->ExceptionCheck(env))return -1;
+ jint code=parse_timer_key(text,(size_t)n,state,3);
+ if(code==1){jlong result[3]={(jlong)state[0],(jlong)state[1],(jlong)state[2]};(*env)->SetLongArrayRegion(env,output,0,3,result);}
+ return (*env)->ExceptionCheck(env)?-1:code;
+}
+
+extern int64_t timer_tick_plan(int64_t,int64_t,int64_t,int64_t,int32_t);
+JNIEXPORT jlong JNICALL Java_com_n2k02_pbar_NativeApp_planTimerTick(JNIEnv *env,jclass cls,jlong remaining,jlong anchor,jlong total,jlong now,jboolean interactive){
+ (void)env;(void)cls;return timer_tick_plan(remaining,anchor,total,now,interactive?1:0);
+}
