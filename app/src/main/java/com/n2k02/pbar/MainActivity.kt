@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color as ComposeColor
 import android.os.SystemClock
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -384,7 +385,9 @@ class MainActivity : ComponentActivity() {
 
         N2K02Theme {
           N2K02DashboardTheme(coolDarkPalette = true) {
+            val neutralDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
                     TopAppBar(
@@ -426,11 +429,15 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Text("PBar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             }
-                        }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                        ),
                     )
                 },
                 bottomBar = {
-                    NavigationBar {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                         NavigationBarItem(selected = tab == Tab.HOME, onClick = { selectedApp = null; tab = Tab.HOME }, icon = { Icon(Icons.Rounded.HomeRounded, null) }, label = { Text("Home") })
                         NavigationBarItem(
                             selected = tab != Tab.HOME,
@@ -483,7 +490,7 @@ class MainActivity : ComponentActivity() {
                             suggested?.let { (source, label) ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    colors = CardDefaults.cardColors(containerColor = if (neutralDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.secondaryContainer),
                                 ) {
                                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text("Follow $label too?", style = MaterialTheme.typography.titleMedium)
@@ -583,14 +590,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                     if (diagnosticSessionError.isNotBlank()) {
                                         Surface(
-                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            color = if (neutralDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.errorContainer,
                                             shape = RoundedCornerShape(14.dp)
                                         ) {
                                             Text(
                                                 "Session issue · " + diagnosticSessionError,
                                                 modifier = Modifier.padding(12.dp),
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                                color = if (neutralDark) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
                                             )
                                         }
                                     }

@@ -14,6 +14,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from reliability import capture_layout, cold_start_baseline, quickstep_wait_node, app_card_title_node
+from neutral_screenshot import assert_neutral_dark
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -227,6 +228,15 @@ try:
     tap("Permissions")
     wait_for("Notification access", scroll=True)
     screenshot("96-dark-large-permissions")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("About & updates")
+    wait_for("Experimental updates", scroll=True)
+    screenshot("97-dark-neutral-updates")
+    for page in ("92-dark-large-home", "93-dark-large-settings", "94-dark-large-appearance",
+                 "95-dark-large-apps", "95b-dark-large-customize-app", "96-dark-large-permissions"):
+        assert_neutral_dark(OUT / (page + ".png"))
+    assert_neutral_dark(OUT / "97-dark-neutral-updates.png", require_group=False)
     tap("Home")
 finally:
     shell("settings put system font_scale 1.0")

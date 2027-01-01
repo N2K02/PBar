@@ -52,9 +52,17 @@ class PBarLiveStatusContractTest {
     @Test fun sharedDashboardUsesVerifiedThemeArtifact() {
         val gradle = listOf(File("app/build.gradle.kts"), File("build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("0.1.0-exp-3139415ce1d1"))
+        assertTrue(gradle.contains("0.1.0-exp-8e62557f2b5e"))
         assertTrue(gradle.contains("strictly(themeVersion)"))
-        assertTrue(gradle.contains("426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"))
+        assertTrue(gradle.contains("75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"))
         assertTrue(gradle.contains("Triple(\"theme\", themeVersion, verifiedThemeSha256)"))
+    }
+    @Test fun appChromeUsesSharedDarkRolesAndKeepsUserProgressPreview() {
+        val main = source("app/src/main/java/com/n2k02/pbar/MainActivity.kt")
+        assertTrue(main.contains("containerColor = MaterialTheme.colorScheme.background"))
+        assertTrue(main.contains("scrolledContainerColor = MaterialTheme.colorScheme.surface"))
+        assertTrue(main.contains("NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp)"))
+        assertTrue(main.contains("if (neutralDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.secondaryContainer"))
+        assertTrue(main.contains(".background(colour.copy(alpha = opacity / 100f), lineShape)"))
     }
 }
