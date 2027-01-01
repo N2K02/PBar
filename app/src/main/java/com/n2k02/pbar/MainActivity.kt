@@ -54,7 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.*
 import dev.n2k02.updater.hasPendingUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -381,6 +381,7 @@ class MainActivity : ComponentActivity() {
         }
 
         N2K02Theme {
+          N2K02DashboardTheme(coolDarkPalette = true) {
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
@@ -458,13 +459,14 @@ class MainActivity : ComponentActivity() {
                 ) {
                     when (tab) {
                         Tab.HOME -> {
-                            Text(
-                                if (overlayReady && listenerReady) "PBar runs automatically" else "Finish setting up PBar",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text("Shows media and download progress over other apps.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (!overlayReady || !listenerReady) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                              N2K02DashboardSectionHeader(
+                                  title = if (overlayReady && listenerReady) "PBar runs automatically" else "Finish setting up PBar",
+                                  icon = Icons.Rounded.Security,
+                                  tone = if (overlayReady && listenerReady) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+                                  subtitle = "Shows media and download progress over other apps."
+                              )
+                              if (!overlayReady || !listenerReady) {
                                 FilledTonalButton(
                                     onClick = { settingsPage = SettingsPage.PERMISSIONS; tab = Tab.SETTINGS },
                                     modifier = Modifier.fillMaxWidth(),
@@ -474,6 +476,7 @@ class MainActivity : ComponentActivity() {
                                     Spacer(Modifier.width(8.dp))
                                     Text("Set up permissions")
                                 }
+                            }
                             }
                             suggested?.let { (source, label) ->
                                 Card(
@@ -491,37 +494,23 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    val statusContainer = if (signalHas) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    val statusContent = if (signalHas) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text("Live status", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                when {
-                                                    !signalHas -> "No active progress"
-                                                    signalMedia && signalIndeterminate -> "Media playback is being tracked"
-                                                    signalMedia && signalDuration > 0L -> (if (signalPlaying) "Playing" else "Paused") + " · " +
-                                                        TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
-                                                    signalMedia -> "Media timing unavailable"
-                                                    signalIndeterminate -> "Tracking progress"
-                                                    signalEndsAt > 0L -> "$signalProgress% · " +
-                                                        TimeText.left((signalEndsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
-                                                    else -> "Progress · " + signalProgress + "%"
-                                                },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                    N2K02DashboardSectionHeader(
+                                        title = "Live status", icon = Icons.Rounded.NotificationsActive,
+                                        tone = if (signalHas) N2K02DashboardTone.GOOD else N2K02DashboardTone.NEUTRAL,
+                                        status = if (signalHas) "LIVE" else "IDLE",
+                                        subtitle = when {
+                                            !signalHas -> "No active progress"
+                                            signalMedia && signalIndeterminate -> "Media playback is being tracked"
+                                            signalMedia && signalDuration > 0L -> (if (signalPlaying) "Playing" else "Paused") + " · " +
+                                                TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
+                                            signalMedia -> "Media timing unavailable"
+                                            signalIndeterminate -> "Tracking progress"
+                                            signalEndsAt > 0L -> "$signalProgress% · " +
+                                                TimeText.left((signalEndsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                                            else -> "Progress · " + signalProgress + "%"
                                         }
-                                        PBarStatusBadge(if (signalHas) "LIVE" else "IDLE", statusContainer, statusContent)
-                                    }
+                                    )
                                     if (signalHas) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
@@ -568,31 +557,20 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
-                                        PBarStatusBadge(
+                                        N2K02DashboardStatusChip(
                                             if (diagnosticListenerConnected) "LISTENER CONNECTED" else "LISTENER DISCONNECTED",
-                                            if (diagnosticListenerConnected) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer,
-                                            if (diagnosticListenerConnected) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                                        )
-                                        PBarStatusBadge(
-                                            "$diagnosticSessionCount SESSIONS",
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            if (diagnosticListenerConnected) N2K02DashboardTone.GOOD else N2K02DashboardTone.ERROR,
                                         )
                                     }
-                                    TextButton(onClick = { recheckSignalStatus() }) { Text("Refresh status") }
+                                    N2K02DashboardAction(text = "Refresh status", onClick = { recheckSignalStatus() })
                                     HorizontalDivider()
                                     Text("Tracking details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    if (signalPackage.isNotBlank()) {
-                                        PBarDetailRow("Source app", signalSource.ifBlank { signalPackage })
-                                    }
-                                    if (signalMedia && signalDuration > 0L) {
-                                        PBarDetailRow(
-                                            "Playback position",
-                                            TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
-                                        )
-                                    }
-                                    PBarDetailRow("Active media sessions", diagnosticSessionCount.toString())
-                                    PBarDetailRow("Listener", if (diagnosticListenerConnected) "Connected" else "Not connected")
+                                    N2K02DashboardMetricGrid(buildList {
+                                        add(N2K02DashboardMetricItem("Active media sessions", diagnosticSessionCount.toString(), Icons.Rounded.NotificationsActive))
+                                        if (signalPackage.isNotBlank()) {
+                                            add(N2K02DashboardMetricItem("Source app", signalSource.ifBlank { signalPackage }, Icons.Rounded.Article))
+                                        }
+                                    })
                                     Text("Media-session status", style = MaterialTheme.typography.labelLarge)
                                     Text(diagnosticSessionSummary, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -621,12 +599,11 @@ class MainActivity : ComponentActivity() {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
                             }
                         }
                         Tab.STYLE -> {
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Live preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     Text("See the global bar style immediately. Apps may apply their own overrides.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -651,8 +628,8 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Layout & position", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     Text("Choose where the progress line sits and how thick it is.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -698,8 +675,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Colour", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     Text("Choose an automatic app colour or your own fallback.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -793,8 +770,8 @@ class MainActivity : ComponentActivity() {
                                     Text("Individual app colour overrides can be cleared under Apps → Colour → Automatic.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Bar finish", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     Text("Adjust opacity and the ends of the line.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -828,8 +805,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Tracking sources", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     Text("Select which activities PBar should follow.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -878,8 +855,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Screen behaviour", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     Text("Control fullscreen and lock-screen visibility.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -1065,7 +1042,7 @@ class MainActivity : ComponentActivity() {
                                 Text("Changes save automatically. Default values follow your global appearance settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         installedApps.filter { it.first == selectedApp }.forEach { (packageName, label) ->
-                                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(14.dp)) {
                                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                                 if (multiSelectApps) {
@@ -1246,7 +1223,7 @@ class MainActivity : ComponentActivity() {
                         Tab.SETTINGS -> {
                             when (settingsPage) {
                                 SettingsPage.MAIN -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
                                         ListItem(
                                             headlineContent = { Text("Appearance") },
                                             supportingContent = { Text("Progress bar style and layout") },
@@ -1297,7 +1274,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 SettingsPage.STARTUP -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
                                         ListItem(
                                             headlineContent = { Text("Start on boot") },
                                             supportingContent = { Text("Automatically restore PBar after your phone restarts. Overlay and notification access must already be granted.") },
@@ -1307,7 +1284,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 SettingsPage.PERMISSIONS -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
                                         ListItem(
                                             headlineContent = { Text("Display over other apps") },
                                             supportingContent = {
@@ -1348,6 +1325,7 @@ class MainActivity : ComponentActivity() {
                 }
                 } // End Settings content.
             }
+          }
         }
     }
 }
@@ -1366,19 +1344,6 @@ private fun PBarStatusBadge(label: String, container: ComposeColor, content: Com
     }
 }
 
-@Composable
-private fun PBarDetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
-    }
-}
 @Composable
 private fun ProgressLinePreview(
     position: String,

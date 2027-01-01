@@ -48,8 +48,13 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
+// Immutable shared dashboard AAR verified by library PR and signed release consumer.
+val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
+}
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
     implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     testImplementation("junit:junit:4.13.2")
 }
@@ -102,7 +107,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf").forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf").forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -118,6 +123,7 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
+val verifiedThemeSha256 = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
 val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
 val verifiedUpdaterSha256 = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
 val verifiedNetworkCoreVersion = "0.1.0-exp-0da0bf8b156e"
@@ -126,6 +132,7 @@ val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") 
     group = "verification"
     doLast {
         val pins = listOf(
+            Triple("theme", themeVersion, verifiedThemeSha256),
             Triple("updater", verifiedUpdaterVersion, verifiedUpdaterSha256),
             Triple("networkcore", verifiedNetworkCoreVersion, verifiedNetworkCoreSha256),
         )
