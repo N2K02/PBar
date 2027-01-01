@@ -52,9 +52,9 @@ class PBarLiveStatusContractTest {
     @Test fun sharedDashboardUsesVerifiedThemeArtifact() {
         val gradle = listOf(File("app/build.gradle.kts"), File("build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("0.1.0-exp-8e62557f2b5e"))
+        assertTrue(gradle.contains("0.1.0-exp-bbf520932885"))
         assertTrue(gradle.contains("strictly(themeVersion)"))
-        assertTrue(gradle.contains("75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"))
+        assertTrue(gradle.contains("dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"))
         assertTrue(gradle.contains("Triple(\"theme\", themeVersion, verifiedThemeSha256)"))
     }
     @Test fun appChromeUsesSharedDarkRolesAndKeepsUserProgressPreview() {
@@ -63,6 +63,9 @@ class PBarLiveStatusContractTest {
         assertTrue(main.contains("scrolledContainerColor = MaterialTheme.colorScheme.surface"))
         assertTrue(main.contains("NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp)"))
         assertTrue(main.contains("if (neutralDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.secondaryContainer"))
-        assertTrue(main.contains(".background(colour.copy(alpha = opacity / 100f), lineShape)"))
+        assertTrue(main.contains(".background(colour.copy(alpha = alpha / 255f), lineShape)"))
+        assertTrue(main.contains("OverlayPalettePolicy.opacity(opacity)"))
+        assertTrue(main.contains("OverlayPalettePolicy.trackAlpha(alpha, emphasiseProgress)"))
+        assertTrue(main.contains("MaterialTheme.colorScheme.onPrimary.toArgb()"))
     }
 }

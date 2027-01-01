@@ -14,7 +14,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from reliability import capture_layout, cold_start_baseline, quickstep_wait_node, app_card_title_node
-from neutral_screenshot import assert_neutral_dark
+from neutral_screenshot import assert_neutral_dark, platform_roles, assert_system_selected, assert_actual_progress_role, two_system_palettes
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -158,9 +158,26 @@ for command in CONFIG.get("setup", []):
     shell(command, check=False)
 
 adb("logcat", "-c", check=False)
+shell("cmd uimode night no")
 launch()
 assert_healthy("release build starts after the update")
 screenshot("01-start")
+assert_system_selected(OUT / "01-start.png",platform_roles(PACKAGE))
+def palette_capture(index):
+    launch(3); tap("Home")
+    name=f"01-palette-{index}"
+    screenshot(name)
+    return OUT/(name+".png")
+two_system_palettes(PACKAGE,palette_capture)
+launch(3)
+
+# Fresh test install has no per-app/global override. Demo uses the fallback
+# shared system role and must render a real horizontal overlay at the top edge.
+tap("Settings"); tap("Appearance"); tap("Test progress for 10 seconds")
+screenshot("01b-system-progress-light")
+assert_actual_progress_role(OUT / "01b-system-progress-light.png",platform_roles(PACKAGE)["primary"])
+tap("Home")
+time.sleep(10) # demo expires before normal notification regression fixtures
 
 for number, path in enumerate(CONFIG["pages"], start=2):
     for command in path.get("shell", []):
@@ -207,6 +224,10 @@ try:
     tap("Appearance")
     wait_for("Live preview", scroll=True)
     screenshot("94-dark-large-appearance")
+    tap("Test progress for 10 seconds")
+    screenshot("94b-system-progress-dark")
+    assert_actual_progress_role(OUT / "94b-system-progress-dark.png",platform_roles(PACKAGE)["primary"])
+    time.sleep(10)
     shell("input keyevent BACK")
     time.sleep(1.5)
     tap("Apps")
@@ -235,10 +256,11 @@ try:
     tap("About & updates")
     wait_for("Experimental updates", scroll=True)
     screenshot("97-dark-neutral-updates")
+    roles = platform_roles(PACKAGE)
     for page in ("92-dark-large-home", "93-dark-large-settings", "94-dark-large-appearance",
                  "95-dark-large-apps", "95b-dark-large-customize-app", "96-dark-large-permissions"):
-        assert_neutral_dark(OUT / (page + ".png"))
-    assert_neutral_dark(OUT / "97-dark-neutral-updates.png", require_group=False)
+        assert_neutral_dark(OUT / (page + ".png"), platform=roles, require_selected=page in ("92-dark-large-home","93-dark-large-settings"))
+    assert_neutral_dark(OUT / "97-dark-neutral-updates.png", require_group=False, platform=roles)
     tap("Home")
 finally:
     shell("settings put system font_scale 1.0")

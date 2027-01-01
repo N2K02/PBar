@@ -16,10 +16,10 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import dev.n2k02.theme.N2K02PlatformPalette
 
 /**
  * Owns the on-screen progress line.
@@ -37,6 +37,10 @@ class OverlayController(private val host: Context) {
     private var screenInteractive = (host.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
     private var receiverRegistered = false
     private var demoStartedAt = 0L
+    private var platformPalette: N2K02PlatformPalette? = null
+    // Resolve lazily on first visible render, not on each progress/animation event.
+    private fun palette(): N2K02PlatformPalette =
+        platformPalette ?: N2K02PlatformPalette.resolve(host).also { platformPalette = it }
     private fun demoActive(now: Long = SystemClock.elapsedRealtime()) = demoStartedAt > 0L &&
         now - demoStartedAt < TEST_DURATION_MS
 
@@ -50,6 +54,7 @@ class OverlayController(private val host: Context) {
                     fullscreen = false
                     screenInteractive = true
                 }
+                Intent.ACTION_CONFIGURATION_CHANGED, Intent.ACTION_WALLPAPER_CHANGED -> platformPalette = null
                 ACTION_TEST_PROGRESS -> demoStartedAt = SystemClock.elapsedRealtime()
             }
             render()
@@ -64,6 +69,7 @@ class OverlayController(private val host: Context) {
             val filter = IntentFilter().apply {
                 addAction(ProgressNotificationListener.ACTION_SIGNAL)
                 addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+                addAction(Intent.ACTION_WALLPAPER_CHANGED)
                 addAction(ACTION_TEST_PROGRESS)
                 addAction(PBarAccessibilityService.ACTION_FULLSCREEN_CHANGED)
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -85,6 +91,7 @@ class OverlayController(private val host: Context) {
             receiverRegistered = false
         }
         demoStartedAt = 0L
+        platformPalette = null
         removeOverlay()
     }
 
@@ -224,7 +231,10 @@ class OverlayController(private val host: Context) {
         private var timerAnchorElapsed = 0L
         private var positionCorrectionMs = 0f
         private var correctionAnchorElapsed = 0L
-        private var primaryColor = Color.rgb(103, 80, 164)
+        private var primaryColor = 0
+        private var trackColor = 0
+        private var markerColor = 0
+        private var markerRole = 0
         private var opacity = 255
         private var rounded = true
         private var emphasiseProgress = true
@@ -315,11 +325,7 @@ class OverlayController(private val host: Context) {
             indeterminate = !demoActive() && prefs.getBoolean("signal_indeterminate", false)
             media = nextMedia
             signal = demoActive() || prefs.getBoolean("has_signal", false)
-            val fallbackColor = if (Build.VERSION.SDK_INT >= 31) {
-                val typed = TypedValue()
-                if (context.theme.resolveAttribute(android.R.attr.colorAccent, typed, true)) typed.data
-                else Color.rgb(103, 80, 164)
-            } else Color.rgb(103, 80, 164)
+            val roles = palette()
             sourcePackage = nextPackage
             mediaTitle = nextTitle
             val sourceColor = if (demoActive()) 0 else prefs.getInt("signal_color", 0)
@@ -329,10 +335,15 @@ class OverlayController(private val host: Context) {
                 ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
             val customColor = prefs.getString("indicator_custom_color", null)
                 ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
-            primaryColor = appOverride
-                ?: if (prefs.getBoolean("app_color", true) && sourceColor != Color.TRANSPARENT && sourceColor != 0) sourceColor
-                else customColor ?: fallbackColor
-            opacity = prefs.getInt("indicator_opacity", 100).coerceIn(20, 100) * 255 / 100
+            val nextFill = OverlayPalettePolicy.fill(appOverride, prefs.getBoolean("app_color", true),
+                sourceColor, customColor, roles.primary)
+            if (primaryColor != nextFill || trackColor != roles.onSurfaceVariant || markerRole != roles.onPrimary || markerColor == 0) {
+                primaryColor = nextFill
+                trackColor = roles.onSurfaceVariant
+                markerRole = roles.onPrimary
+                markerColor = OverlayPalettePolicy.marker(nextFill, markerRole)
+            }
+            opacity = OverlayPalettePolicy.opacity(prefs.getInt("indicator_opacity", 100))
             rounded = prefs.getBoolean("rounded_corners", true)
             emphasiseProgress = prefs.getBoolean("emphasise_progress", true)
             invalidate()
@@ -358,7 +369,7 @@ class OverlayController(private val host: Context) {
             val displayProgress = OverlayFramePlanner.progress(plan)
             paint.style = Paint.Style.FILL
             // Keep the inactive track subtle so the coloured, played portion stands out.
-            paint.color = Color.argb(opacity * (if (emphasiseProgress) 40 else 80) / 255, 150, 150, 150)
+            paint.color = Color.argb(OverlayPalettePolicy.trackAlpha(opacity, emphasiseProgress), Color.red(trackColor), Color.green(trackColor), Color.blue(trackColor))
             if (rounded) canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), height / 2f, height / 2f, paint)
             else canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             if (signal) {
@@ -377,7 +388,7 @@ class OverlayController(private val host: Context) {
                 // Small neutral tip clearly marks the current playback position.
                 // It stays within the existing overlay bounds and respects opacity.
                 if (emphasiseProgress && !indeterminate && displayProgress > 0f && displayProgress < 100f) {
-                    paint.color = Color.argb(opacity, 255, 255, 255)
+                    paint.color = Color.argb(opacity, Color.red(markerColor), Color.green(markerColor), Color.blue(markerColor))
                     if (width < height) {
                         val end = height * (1f - displayProgress / 100f)
                         val markerHeight = dp(2).toFloat().coerceAtMost(height.toFloat())

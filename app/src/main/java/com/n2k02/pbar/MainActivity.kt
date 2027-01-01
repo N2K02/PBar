@@ -49,6 +49,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
 import android.os.SystemClock
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
@@ -1293,6 +1294,10 @@ private fun ProgressLinePreview(
     fraction: Float
 ) {
     val lineShape = if (rounded) RoundedCornerShape(50) else RoundedCornerShape(0.dp)
+    val alpha = OverlayPalettePolicy.opacity(opacity)
+    val trackAlpha = OverlayPalettePolicy.trackAlpha(alpha, emphasiseProgress) / 255f
+    val marker = ComposeColor(OverlayPalettePolicy.marker(colour.toArgb(),
+        MaterialTheme.colorScheme.onPrimary.toArgb()))
     val alignment = if (PBarPositions.anchoredAtBottom(position)) Alignment.BottomCenter else Alignment.TopCenter
     Box(
         Modifier.fillMaxWidth().height(112.dp)
@@ -1302,18 +1307,18 @@ private fun ProgressLinePreview(
         Box(
             Modifier.fillMaxWidth().height(thickness.dp)
                 .align(alignment).background(
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (emphasiseProgress) 0.12f else 0.24f), lineShape)
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = trackAlpha), lineShape)
         ) {
             Box(
                 Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
                     .align(Alignment.CenterStart)
-                    .background(colour.copy(alpha = opacity / 100f), lineShape)
+                    .background(colour.copy(alpha = alpha / 255f), lineShape)
             ) {
                 if (emphasiseProgress && fraction > 0f && fraction < 1f) {
                     Box(
                         Modifier.fillMaxHeight().width(2.dp)
                             .align(Alignment.CenterEnd)
-                            .background(ComposeColor.White.copy(alpha = opacity / 100f))
+                            .background(marker.copy(alpha = alpha / 255f))
                     )
                 }
             }
