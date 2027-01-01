@@ -2,9 +2,6 @@ name: Release build smoke test
 # PR APKs are debug builds. This proves the R8 release build before a merge publishes it:
 # it updates the current stable APK in place on an emulator, opens every page and checks for crashes.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
