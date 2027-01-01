@@ -239,9 +239,12 @@ class ProgressNotificationListener : NotificationListenerService() {
     private fun rememberNotificationSession(sbn: StatusBarNotification) {
         val extras = sbn.notification.extras ?: return
         val token = extras.getParcelable<MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION) ?: return
-        runCatching { MediaController(this, token) }.getOrNull()?.let { controller ->
-            notificationControllers[sbn.key] = controller
-        }
+        // Notification updates can arrive repeatedly with the same media token.
+        // Retain the existing controller instead of creating another Binder wrapper.
+        if (notificationControllers[sbn.key]?.sessionToken == token) return
+        val controller = registeredControllers[token]?.controller
+            ?: runCatching { MediaController(this, token) }.getOrNull()
+        if (controller != null) notificationControllers[sbn.key] = controller
     }
 
     /** Never let a failure while reading sessions take the listener down; surface it instead. */
