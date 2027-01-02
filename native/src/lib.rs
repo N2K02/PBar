@@ -179,6 +179,15 @@ fn clock_value(mut text: &[u16]) -> Result<i64,i32> {
     }
     value.checked_mul(1000).ok_or(0)
 }
+// Both callers guarantee 0 <= elapsed <= total and total > 0.
+// Ordinary durations need only a machine-width division. Retain exact wide
+// arithmetic when the numerator would overflow (including extreme clocks).
+fn exact_timer_percent(elapsed:i64,total:i64)->i64 {
+    match elapsed.checked_mul(100) {
+        Some(numerator)=>numerator/total,
+        None=>(i128::from(elapsed)*100/i128::from(total)) as i64,
+    }
+}
 fn timer_key(text: &[u16]) -> Result<[i64;3],i32> {
     if text.len()>4096{return Err(0);}
     if !text.windows(7).any(|w|w==[82,85,78,78,73,78,71]){return Err(0);}
@@ -195,7 +204,7 @@ fn timer_key(text: &[u16]) -> Result<[i64;3],i32> {
     let remaining=remaining.ok_or(0)?;let total=total.ok_or(0)?;
     if remaining<0||total<=0{return Err(0);}
     let elapsed=total-remaining.min(total);
-    let percent=(i128::from(elapsed)*100/i128::from(total)) as i64;
+    let percent=exact_timer_percent(elapsed,total);
     Ok([remaining,total,percent])
 }
 // SAFETY: JNI validates lengths and provides distinct fixed stack arrays.
@@ -230,7 +239,7 @@ pub extern "C" fn timer_tick_plan(remaining:i64,anchor:i64,total:i64,now:i64,int
     if !(0..=1).contains(&interactive){return -1;}
     let remaining=(remaining.max(0)-frame_elapsed(now,anchor)).max(0);
     let elapsed=if total>0{total-remaining.min(total)}else{0};
-    let percent=if total>0{(i128::from(elapsed)*100/i128::from(total)) as i32}else{0};
+    let percent=if total>0{exact_timer_percent(elapsed,total) as i32}else{0};
     let delay=if interactive==1&&remaining>0&&total>0{
         let next=total as f64*f64::from(percent.min(99)+1)/100.;
         ((next-elapsed as f64)as i64).clamp(1000,30000) as i32
@@ -239,6 +248,27 @@ pub extern "C" fn timer_tick_plan(remaining:i64,anchor:i64,total:i64,now:i64,int
 }
 #[cfg(test)]mod timer_tick_tests{
     use super::*;
+    #[test]fn ordinary_and_extreme_percent_match_wide_reference(){
+        for total in [1,59,60,999,1000,60000,86400000,i64::MAX/100-1,i64::MAX/100,i64::MAX/100+1,i64::MAX-1,i64::MAX] {
+            for p in 0..=100 {
+                let edge=(i128::from(total)*p/100) as i64;
+                for elapsed in [edge.saturating_sub(1).max(0),edge,edge.saturating_add(1).min(total)] {
+                    let expected=(i128::from(elapsed)*100/i128::from(total)) as i64;
+                    assert_eq!(exact_timer_percent(elapsed,total),expected);
+                    let plan=timer_tick_plan(total-elapsed,0,total,0,0);
+                    assert_eq!((plan>>32,plan as i32),(expected,-1));
+                }
+            }
+        }
+        let mut seed=19u64;
+        for _ in 0..4096 {
+            seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let total=((seed>>1) as i64).max(1);
+            seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let elapsed=((seed>>1) as i64)%total;
+            assert_eq!(exact_timer_percent(elapsed,total),(i128::from(elapsed)*100/i128::from(total)) as i64);
+        }
+    }
     #[test]fn active_dark_and_finished(){
         let plan=timer_tick_plan(20000,5000,20000,18000,1);
         assert_eq!((plan>>32,plan as i32),(65,1000));
