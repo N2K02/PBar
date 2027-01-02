@@ -1,5 +1,6 @@
 ## Experimental
-- Improved: Overlay drawing avoids a JNI transition on every frame while preserving timer and thermal pacing.
+- Improved: Overlay drawing avoids a JNI transition on every frame.
+- Improved: Timer progress and thermal pacing retain their existing behavior, with regression coverage.
 - Improved: Rust notification parsing skips whitespace already examined after a failed percentage candidate.
 
 ## Stable
