@@ -129,6 +129,22 @@ place = int(stored("signal_raw_position") or 0)
 if not 3_000 <= place <= 6_000:
     raise SystemExit(f"::error::A jump of 0.2 s in a clip of 30 s, which is 7 pixels, was not shown: {place}")
 print("ok: a small jump in a short clip is shown")
+# A player can remain STATE_PLAYING at its endpoint. Once no pixel can move,
+# the overlay must stop self-scheduling, but a new seek must resume drawing.
+play("Endpoint", "--ei length 10000 --ei at 9900")
+time.sleep(5)
+at_end = frames()
+time.sleep(5)
+endpoint_draws = frames() - at_end
+if endpoint_draws > 5:
+    raise SystemExit(f"::error::Completed media keeps drawing: {endpoint_draws} draws in 5 seconds")
+play("Endpoint", "--ei length 10000 --ei at 1000")
+time.sleep(2)
+after_seek = frames()
+time.sleep(2)
+if frames() <= after_seek or not overlay():
+    raise SystemExit("::error::A seek away from completion did not restart drawing")
+print(f"Endpoint draws in 5 seconds: {endpoint_draws}; seek restarts visible progress")
 play("Chatty song", "--ei at 95000 --ez paused true")
 time.sleep(3)
 if overlay() or stored("has_signal") != "false":

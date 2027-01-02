@@ -16,10 +16,10 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import dev.n2k02.theme.N2K02PlatformPalette
 
 /**
  * Owns the on-screen progress line.
@@ -37,8 +37,12 @@ class OverlayController(private val host: Context) {
     private var screenInteractive = (host.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
     private var receiverRegistered = false
     private var demoStartedAt = 0L
-    private fun demoActive() = demoStartedAt > 0L &&
-        SystemClock.elapsedRealtime() - demoStartedAt < TEST_DURATION_MS
+    private var platformPalette: N2K02PlatformPalette? = null
+    // Resolve lazily on first visible render, not on each progress/animation event.
+    private fun palette(): N2K02PlatformPalette =
+        platformPalette ?: N2K02PlatformPalette.resolve(host).also { platformPalette = it }
+    private fun demoActive(now: Long = SystemClock.elapsedRealtime()) = demoStartedAt > 0L &&
+        now - demoStartedAt < TEST_DURATION_MS
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -50,6 +54,7 @@ class OverlayController(private val host: Context) {
                     fullscreen = false
                     screenInteractive = true
                 }
+                Intent.ACTION_CONFIGURATION_CHANGED, Intent.ACTION_WALLPAPER_CHANGED -> platformPalette = null
                 ACTION_TEST_PROGRESS -> demoStartedAt = SystemClock.elapsedRealtime()
             }
             render()
@@ -64,6 +69,7 @@ class OverlayController(private val host: Context) {
             val filter = IntentFilter().apply {
                 addAction(ProgressNotificationListener.ACTION_SIGNAL)
                 addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+                addAction(Intent.ACTION_WALLPAPER_CHANGED)
                 addAction(ACTION_TEST_PROGRESS)
                 addAction(PBarAccessibilityService.ACTION_FULLSCREEN_CHANGED)
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -85,6 +91,7 @@ class OverlayController(private val host: Context) {
             receiverRegistered = false
         }
         demoStartedAt = 0L
+        platformPalette = null
         removeOverlay()
     }
 
@@ -224,7 +231,10 @@ class OverlayController(private val host: Context) {
         private var timerAnchorElapsed = 0L
         private var positionCorrectionMs = 0f
         private var correctionAnchorElapsed = 0L
-        private var primaryColor = Color.rgb(103, 80, 164)
+        private var primaryColor = 0
+        private var trackColor = 0
+        private var markerColor = 0
+        private var markerRole = 0
         private var opacity = 255
         private var rounded = true
         private var emphasiseProgress = true
@@ -232,7 +242,40 @@ class OverlayController(private val host: Context) {
         /** The next step of a moving bar. Only one may wait: each draw plans the one after it. */
         private val nextStep = Runnable { invalidate() }
 
+        private var thermalFlags = 0
+        private var unsubscribeThermal: (() -> Unit)? = null
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (Build.VERSION.SDK_INT >= 29 && unsubscribeThermal == null) {
+                unsubscribeThermal = runCatching { subscribeThermal() }.getOrNull()
+            }
+        }
+
+        @android.annotation.TargetApi(29)
+        private fun subscribeThermal(): () -> Unit {
+            val manager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            var active = true
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                if (active) {
+                    val next = OverlayFramePlanner.thermalFlags(status)
+                    if (next != thermalFlags) {
+                        thermalFlags = next
+                        if (animationAllowed) invalidate()
+                    }
+                }
+            }
+            manager.addThermalStatusListener(context.mainExecutor, listener)
+            return {
+                active = false
+                manager.removeThermalStatusListener(listener)
+            }
+        }
+
         override fun onDetachedFromWindow() {
+            runCatching { unsubscribeThermal?.invoke() }
+            unsubscribeThermal = null
+            thermalFlags = 0
             removeCallbacks(nextStep)
             super.onDetachedFromWindow()
         }
@@ -247,7 +290,7 @@ class OverlayController(private val host: Context) {
             ).coerceAtLeast(0L)
             val nextDuration = prefs.getLong("signal_duration", 0L).coerceAtLeast(0L)
             val nextPlaying = prefs.getBoolean("signal_playing", false)
-            val nextSpeed = prefs.getFloat("signal_speed", 1f).coerceIn(-4f, 4f)
+            val nextSpeed = prefs.getFloat("signal_speed", 1f).takeIf(Float::isFinite)?.coerceIn(-4f, 4f) ?: 1f
             val playerAnchor = prefs.getLong("signal_anchor_elapsed", 0L)
             val now = SystemClock.elapsedRealtime()
             val previousPosition = interpolatedMediaPosition(now)
@@ -282,11 +325,7 @@ class OverlayController(private val host: Context) {
             indeterminate = !demoActive() && prefs.getBoolean("signal_indeterminate", false)
             media = nextMedia
             signal = demoActive() || prefs.getBoolean("has_signal", false)
-            val fallbackColor = if (Build.VERSION.SDK_INT >= 31) {
-                val typed = TypedValue()
-                if (context.theme.resolveAttribute(android.R.attr.colorAccent, typed, true)) typed.data
-                else Color.rgb(103, 80, 164)
-            } else Color.rgb(103, 80, 164)
+            val roles = palette()
             sourcePackage = nextPackage
             mediaTitle = nextTitle
             val sourceColor = if (demoActive()) 0 else prefs.getInt("signal_color", 0)
@@ -296,48 +335,41 @@ class OverlayController(private val host: Context) {
                 ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
             val customColor = prefs.getString("indicator_custom_color", null)
                 ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
-            primaryColor = appOverride
-                ?: if (prefs.getBoolean("app_color", true) && sourceColor != Color.TRANSPARENT && sourceColor != 0) sourceColor
-                else customColor ?: fallbackColor
-            opacity = prefs.getInt("indicator_opacity", 100).coerceIn(20, 100) * 255 / 100
+            val nextFill = OverlayPalettePolicy.fill(appOverride, prefs.getBoolean("app_color", true),
+                sourceColor, customColor, roles.primary)
+            if (primaryColor != nextFill || trackColor != roles.onSurfaceVariant || markerRole != roles.onPrimary || markerColor == 0) {
+                primaryColor = nextFill
+                trackColor = roles.onSurfaceVariant
+                markerRole = roles.onPrimary
+                markerColor = OverlayPalettePolicy.marker(nextFill, markerRole)
+            }
+            opacity = OverlayPalettePolicy.opacity(prefs.getInt("indicator_opacity", 100))
             rounded = prefs.getBoolean("rounded_corners", true)
             emphasiseProgress = prefs.getBoolean("emphasise_progress", true)
             invalidate()
         }
 
-        private fun interpolatedMediaPosition(now: Long): Float {
-            if (!media || mediaDurationMs <= 0L) return 0f
-            val elapsed = if (mediaPlaying) (now - mediaAnchorElapsed).coerceAtLeast(0L) else 0L
-            val raw = mediaPositionMs + elapsed * mediaSpeed
-            val remainingCorrection = if (mediaPlaying)
-                positionCorrectionMs * (1f - (now - correctionAnchorElapsed).coerceAtLeast(0L) / 650f)
-                    .coerceIn(0f, 1f)
-            else 0f
-            return (raw + remainingCorrection).coerceIn(0f, mediaDurationMs.toFloat())
-        }
-
-        private fun currentProgress(): Float {
-            val now = SystemClock.elapsedRealtime()
-            if (demoActive()) return ((now - demoStartedAt) * 100f / TEST_DURATION_MS).coerceIn(0f, 100f)
-            if (timerActive && timerDurationMs > 0L && timerAnchorElapsed > 0L) {
-                val remaining = (timerRemainingMs - (now - timerAnchorElapsed).coerceAtLeast(0L))
-                    .coerceIn(0L, timerDurationMs)
-                return 100f * (timerDurationMs - remaining).toFloat() / timerDurationMs
-            }
-            if (media && mediaDurationMs > 0L)
-                return interpolatedMediaPosition(now) * 100f / mediaDurationMs
-            return progress.toFloat()
-        }
+        private fun interpolatedMediaPosition(now: Long): Float = if (media)
+            OverlayFramePlanner.mediaPosition(now,mediaPositionMs,mediaDurationMs,mediaAnchorElapsed,
+                mediaPlaying,mediaSpeed,positionCorrectionMs,correctionAnchorElapsed) else 0f
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             // A player's report draws the bar as well. Without this, every report would leave one more
             // row of redraws running beside the others, until the bar is drawn in every frame.
             removeCallbacks(nextStep)
-            val displayProgress = currentProgress()
+            val now = SystemClock.elapsedRealtime()
+            val demo = demoActive(now)
+            val flags = thermalFlags or (if (demo) OverlayFramePlanner.DEMO else 0) or
+                (if (timerActive) OverlayFramePlanner.TIMER else 0) or (if (media) OverlayFramePlanner.MEDIA else 0) or
+                (if (mediaPlaying) OverlayFramePlanner.PLAYING else 0) or (if (indeterminate) OverlayFramePlanner.INDETERMINATE else 0) or
+                (if (signal) OverlayFramePlanner.SIGNAL else 0) or (if (animationAllowed) OverlayFramePlanner.ANIMATION else 0)
+            val plan = OverlayFramePlanner.plan(flags,now,demoStartedAt,progress,timerRemainingMs,timerDurationMs,timerAnchorElapsed,
+                mediaPositionMs,mediaDurationMs,mediaAnchorElapsed,mediaSpeed,positionCorrectionMs,correctionAnchorElapsed,maxOf(width,height),native = false)
+            val displayProgress = OverlayFramePlanner.progress(plan)
             paint.style = Paint.Style.FILL
             // Keep the inactive track subtle so the coloured, played portion stands out.
-            paint.color = Color.argb(opacity * (if (emphasiseProgress) 40 else 80) / 255, 150, 150, 150)
+            paint.color = Color.argb(OverlayPalettePolicy.trackAlpha(opacity, emphasiseProgress), Color.red(trackColor), Color.green(trackColor), Color.blue(trackColor))
             if (rounded) canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), height / 2f, height / 2f, paint)
             else canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             if (signal) {
@@ -356,7 +388,7 @@ class OverlayController(private val host: Context) {
                 // Small neutral tip clearly marks the current playback position.
                 // It stays within the existing overlay bounds and respects opacity.
                 if (emphasiseProgress && !indeterminate && displayProgress > 0f && displayProgress < 100f) {
-                    paint.color = Color.argb(opacity, 255, 255, 255)
+                    paint.color = Color.argb(opacity, Color.red(markerColor), Color.green(markerColor), Color.blue(markerColor))
                     if (width < height) {
                         val end = height * (1f - displayProgress / 100f)
                         val markerHeight = dp(2).toFloat().coerceAtMost(height.toFloat())
@@ -370,25 +402,13 @@ class OverlayController(private val host: Context) {
                     }
                 }
             }
-            if (demoStartedAt > 0L && !demoActive()) {
+            if (demoStartedAt > 0L && !demo) {
                 // The preview never modifies real signals; resume the original overlay state.
                 demoStartedAt = 0L
                 post { render() }
-            } else if (animationAllowed && (demoActive() || (signal && (indeterminate ||
-                (media && mediaPlaying && mediaDurationMs > 0L) ||
-                (timerActive && timerDurationMs > 0L))))) {
-                // Media and timers interpolate from elapsed time already, so
-                // repaint only as quickly as displayed pixels can change.
-                // Indeterminate and demo animation retain their 30fps cap.
-                val correcting = media && mediaPlaying && positionCorrectionMs != 0f &&
-                    SystemClock.elapsedRealtime() - correctionAnchorElapsed < 650L
-                val nextDelay = ProgressFramePacer.nextDelayMs(
-                    demo = demoActive(), indeterminate = indeterminate,
-                    mediaPlaying = media && mediaPlaying,
-                    mediaDurationMs = mediaDurationMs, mediaSpeed = mediaSpeed,
-                    timerActive = timerActive, timerDurationMs = timerDurationMs,
-                    pixelLength = maxOf(width, height), correctingPosition = correcting
-                )
+            } else if (animationAllowed) {
+                // Planner treats endpoints/screen-off as no next frame, same clock as displayed progress.
+                val nextDelay = OverlayFramePlanner.delay(plan)
                 if (nextDelay != null) postDelayed(nextStep, nextDelay)
             }
         }

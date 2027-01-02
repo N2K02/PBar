@@ -17,6 +17,12 @@ internal object ProgressFramePacer {
         return if (abs(deltaMs) >= onePixelMs && abs(deltaMs) <= 1500f) deltaMs else 0f
     }
 
+    /** A clamped endpoint cannot move until a new media/timer report invalidates the view. */
+    fun mediaAdvancing(progress: Float, speed: Float): Boolean =
+        speed.isFinite() && ((speed > 0f && progress < 100f) || (speed < 0f && progress > 0f))
+
+    fun timerAdvancing(progress: Float): Boolean = progress < 100f
+
     fun nextDelayMs(
         demo: Boolean, indeterminate: Boolean,
         mediaPlaying: Boolean, mediaDurationMs: Long, mediaSpeed: Float,

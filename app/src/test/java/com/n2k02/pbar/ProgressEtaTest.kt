@@ -67,4 +67,44 @@ class ProgressEtaTest {
         assertEquals("1:02:45", TimeText.clock(3_765_000L))
         assertEquals("0:00", TimeText.clock(-5L))
     }
+
+    @Test fun malformedLearnedPaceAndClockCannotPoisonFreshEstimate() {
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, -1.0, 0.0)) {
+            val eta = ProgressEta(bad)
+            eta.add(0,0)
+            assertNull(eta.remainingMs(0))
+            eta.add(1_000,1); eta.add(2_000,2); eta.add(3_000,3)
+            assertEquals(97_000L,eta.remainingMs(3_000))
+            eta.add(4_000,101)
+            assertEquals(96_000L,eta.remainingMs(4_000))
+            assertNull(eta.remainingMs(1_000))
+            eta.add(500,4)
+            assertNull(eta.remainingMs(500))
+        }
+        assertEquals(100.0,ProgressEta.learn(100.0,Double.NaN),0.0)
+        assertTrue(ProgressEta.learn(null,-1.0).isNaN())
+    }
+    @Test fun nativeSessionMatchesPortableAcrossRestartsAndStalls() {
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)
+        val random = java.util.Random(139)
+        for (seed in listOf(null, 1000.0, Double.NaN, Double.MAX_VALUE)) {
+            val a = ProgressEta(seed)
+            val b = ProgressEta(seed, useNative = false)
+            var now = 0L
+            var percent = 0
+            repeat(10_000) {
+                when(random.nextInt(15)) {
+                    0 -> now = 0
+                    1 -> percent = -1
+                    2 -> percent = 101
+                    3 -> percent = 0
+                    else -> { now += random.nextInt(2000); percent = (percent + random.nextInt(4)).coerceIn(0,100) }
+                }
+                a.add(now,percent); b.add(now,percent)
+                assertEquals(b.remainingMs(now),a.remainingMs(now))
+                assertEquals(b.endingAt(now),a.endingAt(now))
+                assertEquals(b.observedMsPerPercent(),a.observedMsPerPercent())
+            }
+        }
+    }
 }

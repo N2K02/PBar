@@ -31,6 +31,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     /** Keys of notifications that show running progress now, and the pace of each. */
     private val activeProgress = mutableSetOf<String>()
     private val etas = mutableMapOf<String, ProgressEta>()
+    private var nativeEtaReported = false
     // The overlay lives here because Android binds and restarts this service itself.
     private var overlayController: OverlayController? = null
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -41,10 +42,10 @@ class ProgressNotificationListener : NotificationListenerService() {
     private var timerStartElapsed = 0L
     private val timerTicker = object : Runnable {
         override fun run() {
-            val elapsed = SystemClock.elapsedRealtime() - timerStartElapsed
-            val remaining = (timerRemainingAtStart - elapsed).coerceAtLeast(0L)
-            val total = timerTotalMs
-            val percent = if (total > 0L) (((total - remaining).coerceIn(0L, total) * 100L) / total).toInt() else 0
+            if (!refreshGate.interactive) return
+            val tick = TimerTickPolicy.plan(timerRemainingAtStart, timerStartElapsed, timerTotalMs,
+                SystemClock.elapsedRealtime(), refreshGate.interactive)
+            val percent = TimerTickPolicy.percent(tick)
             val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
             if (isQuitRequested() ||
                 prefs.getString("signal_package", null) != timerPackage ||
@@ -59,7 +60,7 @@ class ProgressNotificationListener : NotificationListenerService() {
                     .putBoolean("signal_indeterminate", false).apply()
                 sendBroadcast(Intent(ACTION_SIGNAL).setPackage(packageName))
             }
-            val next = TimerTickPolicy.nextReportDelayMs(remaining, total)
+            val next = TimerTickPolicy.delay(tick)
             if (next != null) timerHandler.postDelayed(this, next)
             else stopTimerTicker()
         }
@@ -78,11 +79,17 @@ class ProgressNotificationListener : NotificationListenerService() {
             val action = intent?.action
             if (action == Intent.ACTION_SCREEN_OFF) {
                 refreshGate.screenOff()
+                // Preserve the elapsed-time anchor, but never poll it while display is dark.
+                timerHandler.removeCallbacks(timerTicker)
                 return
             }
             if (action == Intent.ACTION_SCREEN_ON) {
                 if (refreshGate.screenOn() && !isQuitRequested() && ::mediaSessions.isInitialized)
                     refreshMediaSessions(currentMediaControllers())
+                if (timerPackage.isNotEmpty() && !isQuitRequested()) {
+                    timerHandler.removeCallbacks(timerTicker)
+                    timerTicker.run()
+                }
                 return
             }
             if (action == Intent.ACTION_POWER_CONNECTED ||
@@ -232,9 +239,12 @@ class ProgressNotificationListener : NotificationListenerService() {
     private fun rememberNotificationSession(sbn: StatusBarNotification) {
         val extras = sbn.notification.extras ?: return
         val token = extras.getParcelable<MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION) ?: return
-        runCatching { MediaController(this, token) }.getOrNull()?.let { controller ->
-            notificationControllers[sbn.key] = controller
-        }
+        // Notification updates can arrive repeatedly with the same media token.
+        // Retain the existing controller instead of creating another Binder wrapper.
+        if (notificationControllers[sbn.key]?.sessionToken == token) return
+        val controller = registeredControllers[token]?.controller
+            ?: runCatching { MediaController(this, token) }.getOrNull()
+        if (controller != null) notificationControllers[sbn.key] = controller
     }
 
     /** Never let a failure while reading sessions take the listener down; surface it instead. */
@@ -527,8 +537,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         }
         if (!prefs.getBoolean(if (timer) "show_for_timers" else "show_for_downloads", true)) return
 
-        val timerDurations = parseGoogleTimerDurations(sbn)
-        val progress = readProgress(sbn)
+        val timerState = if (timer) TimerNotification.parse(n.sortKey.orEmpty()) else null
+        val progress = if (timer) ReadProgress(timerState?.percent ?: 0, timerState == null) else readProgress(sbn)
         if (progress == null) {
             // "Download complete" often replaces the running notification under the same key.
             finishProgress(sbn.key, sbn.packageName, prefs)
@@ -537,9 +547,13 @@ class ProgressNotificationListener : NotificationListenerService() {
         activeProgress.add(sbn.key)
         val now = SystemClock.elapsedRealtime()
         val eta = if (timer || progress.indeterminate) null else etas.getOrPut(sbn.key) {
-            ProgressEta(prefs.getFloat("pace_" + sbn.packageName, 0f).toDouble().takeIf { it > 0.0 })
+            ProgressEta(prefs.getFloat("pace_" + sbn.packageName, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 })
         }
         eta?.add(now, progress.percent)
+        if (!nativeEtaReported && eta?.nativeApplied == true) {
+            nativeEtaReported = true
+            android.util.Log.i("PBar", "Native progress session active")
+        }
         if (!SignalChoice.mayShow(currentSignal(prefs), sbn.key, timer)) return
 
         // Apps repeat the same notification many times a second; an unchanged one needs no work.
@@ -563,11 +577,11 @@ class ProgressNotificationListener : NotificationListenerService() {
             .putString("signal_package", sbn.packageName)
             .putString("signal_title", title.ifBlank { sbn.packageName })
             .putString("signal_text", text)
-            .putLong("signal_ends_elapsed", eta?.remainingMs(now)?.let { now + it } ?: 0L)
+            .putLong("signal_ends_elapsed", eta?.endingAt(now) ?: 0L)
             .putLong("signal_updated", System.currentTimeMillis())
             .apply()
         sendBroadcast(android.content.Intent(ACTION_SIGNAL).setPackage(packageName))
-        if (timer && timerDurations != null) startTimerTicker(sbn.packageName, timerDurations.first, timerDurations.second)
+        if (timer && timerState != null) startTimerTicker(sbn.packageName, timerState.remainingMs, timerState.totalMs)
         else if (timer) stopTimerTicker()
     }
 
@@ -605,7 +619,8 @@ class ProgressNotificationListener : NotificationListenerService() {
         etas.remove(key)?.observedMsPerPercent()?.let { observed ->
             val name = "pace_$source"
             val previous = prefs.getFloat(name, 0f).toDouble().takeIf { it > 0.0 }
-            prefs.edit().putFloat(name, ProgressEta.learn(previous, observed).toFloat()).apply()
+            val learned = ProgressEta.learn(previous, observed).toFloat()
+            if (learned.isFinite() && learned > 0f) prefs.edit().putFloat(name, learned).apply()
         }
         activeProgress.remove(key)
         if (key.isNotEmpty() && prefs.getBoolean("has_signal", false) &&
@@ -641,16 +656,15 @@ class ProgressNotificationListener : NotificationListenerService() {
         val notification = sbn.notification ?: return null
         val extras = notification.extras ?: return null
         val timer = isGoogleTimerNotification(sbn)
-        return ProgressRules.read(
+        return ProgressRules.readNotification(
             max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0),
             progress = extras.getInt(Notification.EXTRA_PROGRESS, 0),
             indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
             ongoing = sbn.isOngoing,
             progressCategory = notification.category == Notification.CATEGORY_PROGRESS,
-            textPercent = ProgressRules.percentIn(texts(extras)),
             timer = timer,
-            timerPercent = if (timer) parseGoogleTimerProgress(sbn) else null,
-        )
+            timerPercent = if (timer) TimerNotification.parse(notification.sortKey.orEmpty())?.percent else null,
+        ) { texts(extras) }
     }
 
     /** Reading the posted notifications fails while Android is unbinding the listener. */
@@ -660,7 +674,7 @@ class ProgressNotificationListener : NotificationListenerService() {
     private fun startTimerTicker(sourcePackage: String, remainingMs: Long, totalMs: Long) {
         timerHandler.removeCallbacks(timerTicker)
         val now = SystemClock.elapsedRealtime()
-        val projectedRemaining = (timerRemainingAtStart - (now - timerStartElapsed)).coerceAtLeast(0L)
+        val projectedRemaining = TimerTickPolicy.remainingAt(timerRemainingAtStart, timerStartElapsed, now)
         // Clock notifications are frequently rounded to seconds. Ignore those small
         // corrections, so the 60 fps overlay never jerks backward on every update.
         val sameTimer = timerPackage == sourcePackage && timerTotalMs == totalMs && timerStartElapsed > 0L
@@ -676,8 +690,8 @@ class ProgressNotificationListener : NotificationListenerService() {
             .putLong("signal_timer_anchor_elapsed", timerStartElapsed)
             .apply()
         sendBroadcast(Intent(ACTION_SIGNAL).setPackage(packageName))
-        timerHandler.postDelayed(timerTicker,
-            TimerTickPolicy.nextReportDelayMs(remainingMs, totalMs) ?: 1000L)
+        if (refreshGate.interactive) timerHandler.postDelayed(timerTicker,
+            TimerTickPolicy.nextReportDelayMs(remainingMs, totalMs, refreshGate.interactive) ?: 1000L)
     }
 
     private fun stopTimerTicker() {
@@ -697,31 +711,6 @@ class ProgressNotificationListener : NotificationListenerService() {
         if (sbn.packageName != "com.google.android.deskclock") return false
         val key = sbn.notification.sortKey.orEmpty()
         return key.contains("RUNNING")
-    }
-
-    private fun parseGoogleTimerDurations(sbn: StatusBarNotification): Pair<Long, Long>? {
-        if (!isGoogleTimerNotification(sbn)) return null
-        val fields = sbn.notification.sortKey.orEmpty().split("|")
-        val remaining = fields.firstOrNull { it.contains("⏳") }?.substringAfter("⏳")?.let(::parseClockMillis) ?: return null
-        val total = fields.firstOrNull { it.contains("Σ") }?.substringAfter("Σ")?.let(::parseClockMillis) ?: return null
-        if (total <= 0L || remaining < 0L) return null
-        return remaining to total
-    }
-
-    private fun parseGoogleTimerProgress(sbn: StatusBarNotification): Int? {
-        val (remaining, total) = parseGoogleTimerDurations(sbn) ?: return null
-        return (((total - remaining).coerceIn(0L, total) * 100L) / total).toInt()
-    }
-
-    private fun parseClockMillis(value: String): Long? {
-        val parts = value.trim().split(":").map { it.toLongOrNull() ?: return null }
-        if (parts.isEmpty() || parts.size > 3) return null
-        val seconds = when (parts.size) {
-            1 -> parts[0]
-            2 -> parts[0] * 60 + parts[1]
-            else -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-        }
-        return seconds * 1000L
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -759,8 +748,8 @@ class ProgressNotificationListener : NotificationListenerService() {
     private fun rememberSourcePackage(sourcePackage: String) {
         if (sourcePackage.isBlank() || sourcePackage == packageName) return
         val prefs = getSharedPreferences("pbar", MODE_PRIVATE)
-        val known = prefs.getStringSet("known_packages", emptySet())?.toMutableSet() ?: mutableSetOf()
-        if (known.add(sourcePackage)) prefs.edit().putStringSet("known_packages", known).apply()
+        val known = prefs.getStringSet("known_packages", emptySet()).orEmpty()
+        if (sourcePackage !in known) prefs.edit().putStringSet("known_packages", known + sourcePackage).apply()
     }
 
     private fun isIgnoredPackage(sourcePackage: String): Boolean {

@@ -14,6 +14,8 @@ class UpdateBadgeContractTest {
         assertTrue(source.contains("N2K02UpdateBadgedIcon(updateStatus)"))
         assertTrue(source.contains("N2K02UpdateBadge(updateStatus)"))
         assertTrue(source.contains("updateStatus.hasPendingUpdate()"))
-        assertTrue(source.contains("headlineContent = { Text(\"About & updates\") }"))
+        assertTrue(source.contains("N2K02SettingsRow(title = \"About & updates\""))
+        assertTrue(source.contains("trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) }"))
+        assertTrue(source.contains("onClick = { settingsPage = SettingsPage.APP_UPDATES })"))
     }
 }

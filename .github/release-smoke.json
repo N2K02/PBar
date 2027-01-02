@@ -73,6 +73,9 @@
     {
       "name": "A download shows its progress",
       "shell": [
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 39 --es title First",
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 40 --es title First",
+        "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 41 --es title First",
         "am start -W -n dev.n2k02.probe/.ProbeActivity --ei id 1 --ei percent 42 --es title First"
       ],
       "launch": true,

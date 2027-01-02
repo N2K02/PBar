@@ -40,6 +40,18 @@ class ProgressFramePacerTest {
         assertEquals("not laid out yet", 0f, ProgressFramePacer.easedCorrectionMs(500f, 194_400L, 0), 0f)
     }
 
+    @Test fun saturatedEndpointsStopCallbacksUntilNextMovement() {
+        assertTrue(!ProgressFramePacer.mediaAdvancing(100f, 1f))
+        assertTrue(!ProgressFramePacer.mediaAdvancing(0f, -1f))
+        assertTrue(ProgressFramePacer.mediaAdvancing(80f, 1f))
+        assertTrue(ProgressFramePacer.mediaAdvancing(100f, -1f))
+        assertTrue(!ProgressFramePacer.timerAdvancing(100f))
+        assertTrue(ProgressFramePacer.timerAdvancing(85f))
+        assertNull(delay(playing = ProgressFramePacer.mediaAdvancing(100f, 1f), duration = 30000L))
+        assertNull(delay(timer = ProgressFramePacer.timerAdvancing(100f), timerDuration = 30000L))
+        assertEquals(33L, delay(indeterminate = true))
+    }
+
     @Test fun timerAndMissingAnimationStopOrBoundPacing() {
         assertEquals(1000L, delay(timer = true, timerDuration = 3600000L))
         assertEquals(1000L, delay(playing = true, duration = 7200000L))

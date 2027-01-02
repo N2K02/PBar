@@ -8,6 +8,7 @@ package com.n2k02.pbar
 internal class RefreshGate {
     private var screenOn = true
     private var due = false
+    val interactive: Boolean get() = screenOn
 
     fun start(interactive: Boolean) {
         screenOn = interactive

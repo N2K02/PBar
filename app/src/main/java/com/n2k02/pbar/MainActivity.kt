@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -48,13 +49,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
 import android.os.SystemClock
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.*
 import dev.n2k02.updater.hasPendingUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -381,7 +385,10 @@ class MainActivity : ComponentActivity() {
         }
 
         N2K02Theme {
+          N2K02DashboardTheme(coolDarkPalette = true) {
+            val neutralDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
                     TopAppBar(
@@ -423,11 +430,15 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Text("PBar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             }
-                        }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                        ),
                     )
                 },
                 bottomBar = {
-                    NavigationBar {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                         NavigationBarItem(selected = tab == Tab.HOME, onClick = { selectedApp = null; tab = Tab.HOME }, icon = { Icon(Icons.Rounded.HomeRounded, null) }, label = { Text("Home") })
                         NavigationBarItem(
                             selected = tab != Tab.HOME,
@@ -453,18 +464,19 @@ class MainActivity : ComponentActivity() {
                 Column(
                     Modifier.fillMaxSize().padding(padding)
                         .then(if (tab == Tab.APPS && selectedApp == null) Modifier else Modifier.verticalScroll(rememberScrollState()))
-                        .padding(if (tab == Tab.SETTINGS) 12.dp else 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (tab == Tab.SETTINGS) 4.dp else 12.dp)
+                        .padding(if (tab == Tab.HOME) 16.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (tab == Tab.HOME) 12.dp else 4.dp)
                 ) {
                     when (tab) {
                         Tab.HOME -> {
-                            Text(
-                                if (overlayReady && listenerReady) "PBar runs automatically" else "Finish setting up PBar",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text("Shows media and download progress over other apps.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (!overlayReady || !listenerReady) {
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                              N2K02DashboardSectionHeader(
+                                  title = if (overlayReady && listenerReady) "PBar runs automatically" else "Finish setting up PBar",
+                                  icon = Icons.Rounded.Security,
+                                  tone = if (overlayReady && listenerReady) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+                                  subtitle = "Shows media and download progress over other apps."
+                              )
+                              if (!overlayReady || !listenerReady) {
                                 FilledTonalButton(
                                     onClick = { settingsPage = SettingsPage.PERMISSIONS; tab = Tab.SETTINGS },
                                     modifier = Modifier.fillMaxWidth(),
@@ -475,10 +487,11 @@ class MainActivity : ComponentActivity() {
                                     Text("Set up permissions")
                                 }
                             }
+                            }
                             suggested?.let { (source, label) ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    colors = CardDefaults.cardColors(containerColor = if (neutralDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.secondaryContainer),
                                 ) {
                                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text("Follow $label too?", style = MaterialTheme.typography.titleMedium)
@@ -491,37 +504,23 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    val statusContainer = if (signalHas) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    val statusContent = if (signalHas) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text("Live status", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                when {
-                                                    !signalHas -> "No active progress"
-                                                    signalMedia && signalIndeterminate -> "Media playback is being tracked"
-                                                    signalMedia && signalDuration > 0L -> (if (signalPlaying) "Playing" else "Paused") + " · " +
-                                                        TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
-                                                    signalMedia -> "Media timing unavailable"
-                                                    signalIndeterminate -> "Tracking progress"
-                                                    signalEndsAt > 0L -> "$signalProgress% · " +
-                                                        TimeText.left((signalEndsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
-                                                    else -> "Progress · " + signalProgress + "%"
-                                                },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                    N2K02DashboardSectionHeader(
+                                        title = "Live status", icon = Icons.Rounded.NotificationsActive,
+                                        tone = if (signalHas) N2K02DashboardTone.GOOD else N2K02DashboardTone.NEUTRAL,
+                                        status = if (signalHas) "LIVE" else "IDLE",
+                                        subtitle = when {
+                                            !signalHas -> "No active progress"
+                                            signalMedia && signalIndeterminate -> "Media playback is being tracked"
+                                            signalMedia && signalDuration > 0L -> (if (signalPlaying) "Playing" else "Paused") + " · " +
+                                                TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
+                                            signalMedia -> "Media timing unavailable"
+                                            signalIndeterminate -> "Tracking progress"
+                                            signalEndsAt > 0L -> "$signalProgress% · " +
+                                                TimeText.left((signalEndsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                                            else -> "Progress · " + signalProgress + "%"
                                         }
-                                        PBarStatusBadge(if (signalHas) "LIVE" else "IDLE", statusContainer, statusContent)
-                                    }
+                                    )
                                     if (signalHas) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
@@ -568,31 +567,20 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
-                                        PBarStatusBadge(
+                                        N2K02DashboardStatusChip(
                                             if (diagnosticListenerConnected) "LISTENER CONNECTED" else "LISTENER DISCONNECTED",
-                                            if (diagnosticListenerConnected) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer,
-                                            if (diagnosticListenerConnected) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                                        )
-                                        PBarStatusBadge(
-                                            "$diagnosticSessionCount SESSIONS",
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            if (diagnosticListenerConnected) N2K02DashboardTone.GOOD else N2K02DashboardTone.ERROR,
                                         )
                                     }
-                                    TextButton(onClick = { recheckSignalStatus() }) { Text("Refresh status") }
+                                    N2K02DashboardAction(text = "Refresh status", onClick = { recheckSignalStatus() })
                                     HorizontalDivider()
                                     Text("Tracking details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    if (signalPackage.isNotBlank()) {
-                                        PBarDetailRow("Source app", signalSource.ifBlank { signalPackage })
-                                    }
-                                    if (signalMedia && signalDuration > 0L) {
-                                        PBarDetailRow(
-                                            "Playback position",
-                                            TimeText.clock(signalPosition) + " / " + TimeText.clock(signalDuration)
-                                        )
-                                    }
-                                    PBarDetailRow("Active media sessions", diagnosticSessionCount.toString())
-                                    PBarDetailRow("Listener", if (diagnosticListenerConnected) "Connected" else "Not connected")
+                                    N2K02DashboardMetricGrid(buildList {
+                                        add(N2K02DashboardMetricItem("Active media sessions", diagnosticSessionCount.toString(), Icons.Rounded.NotificationsActive))
+                                        if (signalPackage.isNotBlank()) {
+                                            add(N2K02DashboardMetricItem("Source app", signalSource.ifBlank { signalPackage }, Icons.Rounded.Article))
+                                        }
+                                    })
                                     Text("Media-session status", style = MaterialTheme.typography.labelLarge)
                                     Text(diagnosticSessionSummary, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -603,14 +591,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                     if (diagnosticSessionError.isNotBlank()) {
                                         Surface(
-                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            color = if (neutralDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.errorContainer,
                                             shape = RoundedCornerShape(14.dp)
                                         ) {
                                             Text(
                                                 "Session issue · " + diagnosticSessionError,
                                                 modifier = Modifier.padding(12.dp),
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                                color = if (neutralDark) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
                                             )
                                         }
                                     }
@@ -621,13 +609,11 @@ class MainActivity : ComponentActivity() {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
                             }
                         }
                         Tab.STYLE -> {
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Live preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            N2K02SettingsGroup(title = "Live preview") {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("See the global bar style immediately. Apps may apply their own overrides.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     val previewColour = runCatching {
@@ -651,9 +637,8 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Layout & position", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            N2K02SettingsGroup(title = "Layout & position") {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Choose where the progress line sits and how thick it is.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         TextButton(onClick = {
@@ -676,31 +661,40 @@ class MainActivity : ComponentActivity() {
                                     }, valueRange = 2f..12f, steps = 9)
                                     Text("Portrait position", style = MaterialTheme.typography.titleMedium)
                                     PBarPositions.portraitChoices.forEach { (value, label) ->
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            RadioButton(selected = portraitPosition == value, onClick = {
-                                                portraitPosition = value
-                                                prefs.edit().putString("position_portrait", value).apply()
-                                                if (overlayEnabled) refreshOverlay()
-                                            })
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .selectable(selected = portraitPosition == value, role = Role.RadioButton,
+                                                onClick = {
+                                                    portraitPosition = value
+                                                    prefs.edit().putString("position_portrait", value).apply()
+                                                    if (overlayEnabled) refreshOverlay()
+                                                })
+                                            .padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            RadioButton(selected = portraitPosition == value, onClick = null)
                                             Text(label)
                                         }
                                     }
                                     Text("Landscape position", style = MaterialTheme.typography.titleMedium)
                                     PBarPositions.landscapeChoices.forEach { (value, label) ->
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            RadioButton(selected = landscapePosition == value, onClick = {
-                                                landscapePosition = value
-                                                prefs.edit().putString("position_landscape", value).apply()
-                                                if (overlayEnabled) refreshOverlay()
-                                            })
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .selectable(selected = landscapePosition == value, role = Role.RadioButton,
+                                                onClick = {
+                                                    landscapePosition = value
+                                                    prefs.edit().putString("position_landscape", value).apply()
+                                                    if (overlayEnabled) refreshOverlay()
+                                                })
+                                            .padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            RadioButton(selected = landscapePosition == value, onClick = null)
                                             Text(label)
                                         }
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Colour", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            N2K02SettingsGroup(title = "Colour") {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Choose an automatic app colour or your own fallback.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         TextButton(onClick = {
@@ -709,13 +703,9 @@ class MainActivity : ComponentActivity() {
                                             refreshOverlay()
                                         }) { Text("Reset colour") }
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Use app colour", style = MaterialTheme.typography.titleMedium)
-                                            Text("Uses the source notification's colour when available. A custom colour is used when no source colour is available.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Switch(checked = appColor, onCheckedChange = { appColor = it; prefs.edit().putBoolean("app_color", it).apply(); if (overlayEnabled) refreshOverlay() })
-                                    }
+                                    N2K02SettingsToggleRow(title = "Use app colour", icon = Icons.Rounded.PaletteRounded,
+                                        subtitle = "Uses the source notification's colour when available. A custom colour is used when no source colour is available.",
+                                        checked = appColor, onCheckedChange = { appColor = it; prefs.edit().putBoolean("app_color", it).apply(); if (overlayEnabled) refreshOverlay() })
                                     OutlinedTextField(
                                         value = customColorHex,
                                         onValueChange = { customColorHex = it; customColorMessage = "" },
@@ -793,9 +783,8 @@ class MainActivity : ComponentActivity() {
                                     Text("Individual app colour overrides can be cleared under Apps → Colour → Automatic.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Bar finish", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            N2K02SettingsGroup(title = "Bar finish") {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Adjust opacity and the ends of the line.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         TextButton(onClick = {
@@ -807,30 +796,21 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("Opacity: $indicatorOpacity%", style = MaterialTheme.typography.bodyMedium)
                                     Slider(value = indicatorOpacity.toFloat(), onValueChange = { indicatorOpacity = it.toInt().coerceIn(20, 100); prefs.edit().putInt("indicator_opacity", indicatorOpacity).apply(); if (overlayEnabled) refreshOverlay() }, valueRange = 20f..100f, steps = 39)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Rounded ends", style = MaterialTheme.typography.titleMedium)
-                                            Text("Use soft rounded edges on the progress line.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Switch(checked = roundedCorners, onCheckedChange = { roundedCorners = it; prefs.edit().putBoolean("rounded_corners", it).apply(); if (overlayEnabled) refreshOverlay() })
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("High contrast progress", style = MaterialTheme.typography.titleMedium)
-                                            Text("Make the coloured portion clearer with a dimmer unfilled track and a bright progress tip.",
-                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Switch(checked = emphasiseProgress, onCheckedChange = { value ->
+                                    N2K02SettingsToggleRow(title = "Rounded ends", icon = Icons.Rounded.PaletteRounded,
+                                        subtitle = "Use soft rounded edges on the progress line.", checked = roundedCorners,
+                                        onCheckedChange = { roundedCorners = it; prefs.edit().putBoolean("rounded_corners", it).apply(); if (overlayEnabled) refreshOverlay() })
+                                    N2K02SettingsDivider()
+                                    N2K02SettingsToggleRow(title = "High contrast progress", icon = Icons.Rounded.PaletteRounded,
+                                        subtitle = "Make the coloured portion clearer with a dimmer unfilled track and a bright progress tip.",
+                                        checked = emphasiseProgress, onCheckedChange = { value ->
                                             emphasiseProgress = value
                                             prefs.edit().putBoolean("emphasise_progress", value).apply()
                                             refreshOverlay()
                                         })
-                                    }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Tracking sources", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            N2K02SettingsGroup(title = "Tracking sources") {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Select which activities PBar should follow.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         TextButton(onClick = {
@@ -845,14 +825,10 @@ class MainActivity : ComponentActivity() {
                                         Triple("Downloads and transfers", "Read notification progress when apps expose it.", showForDownloads),
                                         Triple("Music and media", "Track supported playback sessions.", showForMedia),
                                         Triple("Google Clock timers", "Track timer progress when Clock exposes it.", showForTimers)
-                                    ).forEach { (label, summary, enabled) ->
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(label, style = MaterialTheme.typography.titleSmall)
-                                                Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                            Switch(
-                                                checked = enabled,
+                                    ).forEachIndexed { index, (label, summary, enabled) ->
+                                        if (index > 0) N2K02SettingsDivider()
+                                        N2K02SettingsToggleRow(title = label, subtitle = summary,
+                                                icon = Icons.Rounded.NotificationsActive, checked = enabled,
                                                 onCheckedChange = { value ->
                                                     when (label) {
                                                         "Downloads and transfers" -> {
@@ -873,14 +849,12 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                     sendBroadcast(Intent(ProgressNotificationListener.ACTION_SIGNAL).setPackage(this@MainActivity.packageName))
                                                 }
-                                            )
-                                        }
+                                        )
                                     }
                                 }
                             }
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Screen behaviour", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            N2K02SettingsGroup(title = "Screen behaviour") {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Control fullscreen and lock-screen visibility.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         TextButton(onClick = {
@@ -889,29 +863,22 @@ class MainActivity : ComponentActivity() {
                                             refreshOverlay()
                                         }) { Text("Reset screen behaviour") }
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Hide in fullscreen", style = MaterialTheme.typography.titleSmall)
-                                            Text("Hide the indicator in immersive apps and fullscreen video. Requires the optional PBar accessibility helper.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Switch(checked = hideFullscreen, onCheckedChange = { value ->
+                                    N2K02SettingsToggleRow(title = "Hide in fullscreen", icon = Icons.Rounded.Security,
+                                        subtitle = "Hide the indicator in immersive apps and fullscreen video. Requires the optional PBar accessibility helper.",
+                                        checked = hideFullscreen, onCheckedChange = { value ->
                                             hideFullscreen = value
                                             prefs.edit().putBoolean("hide_fullscreen", value).apply()
                                             if (value) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                             if (overlayEnabled) refreshOverlay()
                                         })
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Show on lock screen", style = MaterialTheme.typography.titleSmall)
-                                            Text("Allow the indicator on the lock screen. Android may restrict overlays on some secure lock screens.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Switch(checked = showOnLockScreen, onCheckedChange = { value ->
+                                    N2K02SettingsDivider()
+                                    N2K02SettingsToggleRow(title = "Show on lock screen", icon = Icons.Rounded.Security,
+                                        subtitle = "Allow the indicator on the lock screen. Android may restrict overlays on some secure lock screens.",
+                                        checked = showOnLockScreen, onCheckedChange = { value ->
                                             showOnLockScreen = value
                                             prefs.edit().putBoolean("show_on_lock_screen", value).apply()
                                             if (overlayEnabled) refreshOverlay()
                                         })
-                                    }
                                     Button(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
                                         Text("Open accessibility settings")
                                     }
@@ -933,16 +900,13 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                             Text("Choose apps to track. Tap one to customize.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Column(Modifier.weight(1f)) {
-                                                    Text("Find apps automatically", style = MaterialTheme.typography.titleSmall)
-                                                    Text("Follows an app once it shows real progress. Apps you switched off are only suggested on Home.",
-                                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                Switch(checked = autoTrack, onCheckedChange = {
-                                                    autoTrack = it
-                                                    prefs.edit().putBoolean("auto_track_apps", it).apply()
-                                                })
+                                            N2K02SettingsGroup(title = "Tracking") {
+                                                N2K02SettingsToggleRow(title = "Find apps automatically", icon = Icons.Rounded.TuneRounded,
+                                                    subtitle = "Follows an app once it shows real progress. Apps you switched off are only suggested on Home.",
+                                                    checked = autoTrack, onCheckedChange = {
+                                                        autoTrack = it
+                                                        prefs.edit().putBoolean("auto_track_apps", it).apply()
+                                                    })
                                             }
                                             Button(onClick = {
                                                 knownPackages = prefs.getStringSet("known_packages", emptySet())?.toSet() ?: emptySet()
@@ -957,28 +921,15 @@ class MainActivity : ComponentActivity() {
                                             if (appsLoaded) {
                                                 Text("${installedApps.count { it.first !in ignoredPackages }} of ${installedApps.size} apps enabled", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
-                                            OutlinedTextField(value = appsSearch, onValueChange = { appsSearch = it }, label = { Text("Search apps") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                            // Keep all four filters visible in a single, balanced row.
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
+                                            N2K02DashboardSearchField(value = appsSearch, onValueChange = { appsSearch = it }, label = "Search apps")
+                                            // Wrap filters rather than clipping them at large text sizes.
+                                            FlowRow(modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 listOf("All", "Enabled", "Disabled", "Detected").forEach { option ->
-                                                    FilterChip(
-                                                        selected = appsFilter == option,
+                                                    FilterChip(selected = appsFilter == option,
                                                         onClick = { appsFilter = option },
-                                                        modifier = Modifier.weight(1f),
-                                                        label = {
-                                                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                                                Text(
-                                                                    option,
-                                                                    style = MaterialTheme.typography.labelMedium,
-                                                                    maxLines = 1,
-                                                                    softWrap = false
-                                                                )
-                                                            }
-                                                        }
-                                                    )
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                        label = { Text(option, style = MaterialTheme.typography.labelMedium) })
                                                 }
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1034,7 +985,9 @@ class MainActivity : ComponentActivity() {
                                         ElevatedCard(onClick = {
                                             if (multiSelectApps) selectedPackages = if (appPackage in selectedPackages) selectedPackages - appPackage else selectedPackages + appPackage
                                             else selectedApp = appPackage
-                                        }, modifier = Modifier.fillMaxWidth()) {
+                                        }, modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(24.dp),
+                                            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 if (multiSelectApps) Checkbox(checked = appPackage in selectedPackages, onCheckedChange = { checked ->
                                                     selectedPackages = if (checked) selectedPackages + appPackage else selectedPackages - appPackage
@@ -1065,20 +1018,39 @@ class MainActivity : ComponentActivity() {
                                 Text("Changes save automatically. Default values follow your global appearance settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         installedApps.filter { it.first == selectedApp }.forEach { (packageName, label) ->
-                                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(14.dp)) {
-                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                if (multiSelectApps) {
-                                                    Checkbox(checked = packageName in selectedPackages, onCheckedChange = { checked ->
-                                                        selectedPackages = if (checked) selectedPackages + packageName else selectedPackages - packageName
-                                                    })
+                                            N2K02SettingsGroup(title = "App") {
+                                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    if (multiSelectApps) {
+                                                        Checkbox(checked = packageName in selectedPackages, onCheckedChange = { checked ->
+                                                            selectedPackages = if (checked) selectedPackages + packageName else selectedPackages - packageName
+                                                        })
+                                                    }
+                                                    val appIcon = remember(packageName) { loadAppIcon(packageManager, packageName) }
+                                                    if (appIcon != null) {
+                                                        Image(bitmap = appIcon, contentDescription = null, modifier = Modifier.size(44.dp))
+                                                        Spacer(Modifier.width(12.dp))
+                                                    }
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(label, style = MaterialTheme.typography.titleLarge)
+                                                        Text(if (packageName in knownPackages) "Detected progress source" else "Installed app",
+                                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
                                                 }
-                                                val appIcon = remember(packageName) { loadAppIcon(packageManager, packageName) }
-                                                if (appIcon != null) {
-                                                    Image(bitmap = appIcon, contentDescription = null, modifier = Modifier.size(44.dp))
-                                                    Spacer(Modifier.width(12.dp))
-                                                }
-                                                Column(Modifier.weight(1f)) {
+                                                N2K02SettingsToggleRow(title = "Track progress", icon = Icons.Rounded.TuneRounded,
+                                                    checked = packageName !in ignoredPackages,
+                                                    onCheckedChange = { track ->
+                                                        val updated = if (track) ignoredPackages - packageName else ignoredPackages + packageName
+                                                        saveIgnored(updated, setOf(packageName))
+                                                        refreshOverlay()
+                                                        if (!track && prefs.getString("signal_package", null) == packageName) {
+                                                            prefs.edit().putBoolean("has_signal", false).apply()
+                                                            sendBroadcast(Intent(ProgressNotificationListener.ACTION_SIGNAL).setPackage(this@MainActivity.packageName))
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                            N2K02SettingsGroup(title = "Appearance") {
+                                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     val advancedExpanded = true
                                                     var styleMenuExpanded by remember(packageName) { mutableStateOf(false) }
                                                     var portraitMenuExpanded by remember(packageName) { mutableStateOf(false) }
@@ -1108,9 +1080,7 @@ class MainActivity : ComponentActivity() {
                                                     var appRingStroke by remember(packageName) { mutableIntStateOf(prefs.getInt("app_${packageName}_ring_stroke", prefs.getInt("ring_stroke", 5)).coerceIn(2, 10)) }
                                                     var appRingOffsetX by remember(packageName) { mutableIntStateOf(prefs.getInt("app_${packageName}_ring_offset_x", prefs.getInt("ring_offset_x", 0)).coerceIn(-150, 150)) }
                                                     var appRingOffsetY by remember(packageName) { mutableIntStateOf(prefs.getInt("app_${packageName}_ring_offset_y", prefs.getInt("ring_offset_y", 0)).coerceIn(0, 80)) }
-                                                    Text(label, style = MaterialTheme.typography.titleLarge)
-                                                    Text(if (packageName in knownPackages) "Detected progress source" else "Installed app", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    
+
                                                     if (advancedExpanded) Row(verticalAlignment = Alignment.CenterVertically) {
                                                         var colorMenuExpanded by remember(packageName) { mutableStateOf(false) }
                                                         val currentColorName = appColorOptions.firstOrNull { it.second == appColorOverrides[packageName] }?.first ?: if (appColorOverrides[packageName].isNullOrBlank()) "Automatic" else "Custom"
@@ -1223,20 +1193,6 @@ class MainActivity : ComponentActivity() {
                                                         }, shapes = ButtonDefaults.shapes()) { Text("Reset app style") }
                                                     }
                                                 }
-                                                Switch(
-                                                    checked = packageName !in ignoredPackages,
-                                                    onCheckedChange = { track ->
-                                                        val updated = if (track) ignoredPackages - packageName else ignoredPackages + packageName
-                                                        saveIgnored(updated, setOf(packageName))
-                                                        refreshOverlay()
-                                                        if (!track && prefs.getString("signal_package", null) == packageName) {
-                                                            prefs.edit().putBoolean("has_signal", false).apply()
-                                                            sendBroadcast(Intent(ProgressNotificationListener.ACTION_SIGNAL).setPackage(this@MainActivity.packageName))
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                            }
                                             }
                                         }
 
@@ -1246,99 +1202,59 @@ class MainActivity : ComponentActivity() {
                         Tab.SETTINGS -> {
                             when (settingsPage) {
                                 SettingsPage.MAIN -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        ListItem(
-                                            headlineContent = { Text("Appearance") },
-                                            supportingContent = { Text("Progress bar style and layout") },
-                                            leadingContent = { Icon(Icons.Rounded.PaletteRounded, contentDescription = null) },
-                                            trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                                            modifier = Modifier.clickable { selectedApp = null; tab = Tab.STYLE },
-                                        )
-                                        ListItem(
-                                            headlineContent = { Text("Apps") },
-                                            supportingContent = { Text("Choose and customize tracked apps") },
-                                            leadingContent = { Icon(Icons.Rounded.TuneRounded, contentDescription = null) },
-                                            trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                                            modifier = Modifier.clickable {
+                                    N2K02SettingsGroup(title = "General") {
+                                        N2K02SettingsRow(title = "Appearance", icon = Icons.Rounded.PaletteRounded,
+                                            subtitle = "Progress bar style and layout",
+                                            onClick = { selectedApp = null; tab = Tab.STYLE })
+                                        N2K02SettingsDivider()
+                                        N2K02SettingsRow(title = "Apps", icon = Icons.Rounded.TuneRounded,
+                                            subtitle = "Choose and customize tracked apps",
+                                            onClick = {
                                                 selectedApp = null
                                                 knownPackages = prefs.getStringSet("known_packages", emptySet())?.toSet() ?: emptySet()
                                                 ignoredPackages = prefs.getStringSet("ignored_packages", emptySet())?.toSet() ?: emptySet()
                                                 tab = Tab.APPS
-                                            },
-                                        )
-                                        ListItem(
-                                            headlineContent = { Text("Start on boot") },
-                                            supportingContent = { Text(if (startOnBoot) "PBar resumes after phone restart" else "Start PBar manually after restart") },
-                                            leadingContent = { Icon(Icons.Rounded.TuneRounded, contentDescription = null) },
-                                            trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                                            modifier = Modifier.clickable { settingsPage = SettingsPage.STARTUP }
-                                        )
-                                        ListItem(
-                                            headlineContent = { Text("Permissions") },
-                                            supportingContent = {
-                                                Text(if (overlayReady && listenerReady) "All permissions granted" else "Permissions needed")
-                                            },
-                                            leadingContent = { Icon(Icons.Rounded.Security, contentDescription = null) },
-                                            trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                                            modifier = Modifier.clickable { settingsPage = SettingsPage.PERMISSIONS }
-                                        )
-                                        HorizontalDivider()
-                                        
-                                        ListItem(
-                                            headlineContent = { Text("About & updates") },
-                                            supportingContent = {
-                                                Text(if (updateStatus.hasPendingUpdate()) "A new update is available"
-                                                    else "Version ${BuildConfig.VERSION_NAME} · update options")
-                                            },
-                                            leadingContent = { Icon(Icons.Rounded.SystemUpdateRounded, contentDescription = null) },
-                                            trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                                            modifier = Modifier.clickable { settingsPage = SettingsPage.APP_UPDATES }
-                                        )
+                                            })
+                                        N2K02SettingsDivider()
+                                        N2K02SettingsRow(title = "Start on boot", icon = Icons.Rounded.TuneRounded,
+                                            subtitle = if (startOnBoot) "PBar resumes after phone restart" else "Start PBar manually after restart",
+                                            onClick = { settingsPage = SettingsPage.STARTUP })
+                                        N2K02SettingsDivider()
+                                        N2K02SettingsRow(title = "Permissions", icon = Icons.Rounded.Security,
+                                            subtitle = if (overlayReady && listenerReady) "All permissions granted" else "Permissions needed",
+                                            onClick = { settingsPage = SettingsPage.PERMISSIONS })
+                                    }
+                                    N2K02SettingsGroup(title = "App") {
+                                        N2K02SettingsRow(title = "About & updates", icon = Icons.Rounded.SystemUpdateRounded,
+                                            subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available"
+                                                else "Version ${BuildConfig.VERSION_NAME} · update options",
+                                            trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                                            onClick = { settingsPage = SettingsPage.APP_UPDATES })
                                     }
                                 }
                                 SettingsPage.STARTUP -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        ListItem(
-                                            headlineContent = { Text("Start on boot") },
-                                            supportingContent = { Text("Automatically restore PBar after your phone restarts. Overlay and notification access must already be granted.") },
-                                            leadingContent = { Icon(Icons.Rounded.TuneRounded, contentDescription = null) },
-                                            trailingContent = { Switch(checked = startOnBoot, onCheckedChange = { value -> startOnBoot = value; prefs.edit().putBoolean("start_on_boot", value).apply() }) }
-                                        )
+                                    N2K02SettingsGroup(title = "General") {
+                                        N2K02SettingsToggleRow(title = "Start on boot", icon = Icons.Rounded.TuneRounded,
+                                            subtitle = "Automatically restore PBar after your phone restarts. Overlay and notification access must already be granted.",
+                                            checked = startOnBoot,
+                                            onCheckedChange = { value -> startOnBoot = value; prefs.edit().putBoolean("start_on_boot", value).apply() })
                                     }
                                 }
                                 SettingsPage.PERMISSIONS -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        ListItem(
-                                            headlineContent = { Text("Display over other apps") },
-                                            supportingContent = {
-                                                Text(if (overlayReady) "Permission granted" else "Needed to display the progress bar")
-                                            },
-                                            leadingContent = { Icon(Icons.Rounded.Security, contentDescription = null) }
-                                        )
-                                        FilledTonalButton(
-                                            onClick = {
-                                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shapes = ButtonDefaults.shapes()
-                                        ) {
-                                            Text(if (overlayReady) "Manage display permission" else "Allow display over apps")
-                                        }
-                                        HorizontalDivider()
-                                        ListItem(
-                                            headlineContent = { Text("Notification access") },
-                                            supportingContent = {
-                                                Text(if (listenerReady) "Permission granted" else "Needed to detect media and downloads")
-                                            },
-                                            leadingContent = { Icon(Icons.Rounded.NotificationsActive, contentDescription = null) }
-                                        )
-                                        FilledTonalButton(
-                                            onClick = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shapes = ButtonDefaults.shapes()
-                                        ) {
-                                            Text(if (listenerReady) "Manage notification access" else "Allow notification access")
-                                        }
+                                    N2K02SettingsGroup(title = "Access") {
+                                        N2K02SettingsRow(title = "Display over other apps", icon = Icons.Rounded.Security,
+                                            subtitle = if (overlayReady) "Permission granted" else "Needed to display the progress bar",
+                                            trailing = { N2K02DashboardStatusChip(if (overlayReady) "Granted" else "Needed",
+                                                if (overlayReady) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN, compact = true) })
+                                        N2K02SettingsRow(title = if (overlayReady) "Manage display permission" else "Allow display over apps",
+                                            onClick = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) })
+                                        N2K02SettingsDivider()
+                                        N2K02SettingsRow(title = "Notification access", icon = Icons.Rounded.NotificationsActive,
+                                            subtitle = if (listenerReady) "Permission granted" else "Needed to detect media and downloads",
+                                            trailing = { N2K02DashboardStatusChip(if (listenerReady) "Granted" else "Needed",
+                                                if (listenerReady) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN, compact = true) })
+                                        N2K02SettingsRow(title = if (listenerReady) "Manage notification access" else "Allow notification access",
+                                            onClick = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
                                     }
                                 }
                                 SettingsPage.APP_UPDATES -> UpdatesPage()
@@ -1348,6 +1264,7 @@ class MainActivity : ComponentActivity() {
                 }
                 } // End Settings content.
             }
+          }
         }
     }
 }
@@ -1367,19 +1284,6 @@ private fun PBarStatusBadge(label: String, container: ComposeColor, content: Com
 }
 
 @Composable
-private fun PBarDetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
-    }
-}
-@Composable
 private fun ProgressLinePreview(
     position: String,
     thickness: Int,
@@ -1390,6 +1294,10 @@ private fun ProgressLinePreview(
     fraction: Float
 ) {
     val lineShape = if (rounded) RoundedCornerShape(50) else RoundedCornerShape(0.dp)
+    val alpha = OverlayPalettePolicy.opacity(opacity)
+    val trackAlpha = OverlayPalettePolicy.trackAlpha(alpha, emphasiseProgress) / 255f
+    val marker = ComposeColor(OverlayPalettePolicy.marker(colour.toArgb(),
+        MaterialTheme.colorScheme.onPrimary.toArgb()))
     val alignment = if (PBarPositions.anchoredAtBottom(position)) Alignment.BottomCenter else Alignment.TopCenter
     Box(
         Modifier.fillMaxWidth().height(112.dp)
@@ -1399,18 +1307,18 @@ private fun ProgressLinePreview(
         Box(
             Modifier.fillMaxWidth().height(thickness.dp)
                 .align(alignment).background(
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (emphasiseProgress) 0.12f else 0.24f), lineShape)
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = trackAlpha), lineShape)
         ) {
             Box(
                 Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
                     .align(Alignment.CenterStart)
-                    .background(colour.copy(alpha = opacity / 100f), lineShape)
+                    .background(colour.copy(alpha = alpha / 255f), lineShape)
             ) {
                 if (emphasiseProgress && fraction > 0f && fraction < 1f) {
                     Box(
                         Modifier.fillMaxHeight().width(2.dp)
                             .align(Alignment.CenterEnd)
-                            .background(ComposeColor.White.copy(alpha = opacity / 100f))
+                            .background(marker.copy(alpha = alpha / 255f))
                     )
                 }
             }
