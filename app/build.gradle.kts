@@ -55,7 +55,7 @@ configurations.configureEach {
 }
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") { version { strictly("0.1.0-exp-11a68d0c2f74") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331") { version { strictly("0.1.0-exp-3de2e7f2c331") } }
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -76,7 +76,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified exact experimental artifact is exempt from the stable minimum.
-            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
+            if (version == "0.1.0-exp-3de2e7f2c331") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -107,7 +107,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-11a68d0c2f74").forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-3de2e7f2c331").forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -124,17 +124,26 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
 val verifiedThemeSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
-val verifiedUpdaterVersion = "0.1.0-exp-11a68d0c2f74"
-val verifiedUpdaterSha256 = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
-val verifiedNetworkCoreVersion = "0.1.0-exp-0da0bf8b156e"
-val verifiedNetworkCoreSha256 = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
+val verifiedUpdaterVersion = "0.1.0-exp-3de2e7f2c331"
+val verifiedUpdaterSha256 = "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"
+val verifiedNetworkCoreVersion = "0.1.0-exp-504f687a4a62"
+val verifiedNetworkCoreSha256 = "298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed"
+// PBar uses NetworkCore only for shared updater downloads.
+// Substitute only the exact published full edge. Reject mixed engines rather than
+// allowing packaging exclusions to conceal overlapping classes or native sonames.
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("dev.n2k02:networkcore:$verifiedNetworkCoreVersion"))
+            .using(module("dev.n2k02:networkcore-updater:$verifiedNetworkCoreVersion"))
+    }
+}
 val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") {
     group = "verification"
     doLast {
         val pins = listOf(
             Triple("theme", themeVersion, verifiedThemeSha256),
             Triple("updater", verifiedUpdaterVersion, verifiedUpdaterSha256),
-            Triple("networkcore", verifiedNetworkCoreVersion, verifiedNetworkCoreSha256),
+            Triple("networkcore-updater", verifiedNetworkCoreVersion, verifiedNetworkCoreSha256),
         )
         for ((artifact, version, expectedSha) in pins) {
             val dep = dependencies.create("dev.n2k02:$artifact:$version@aar")
@@ -150,12 +159,25 @@ val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") 
         }
         // NetworkCore is an updater implementation dependency: runtime presence is mandatory,
         // it is not required to leak into the consumer compile API.
-        for (name in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
-            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
-                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val graph = configurations.getByName(name).incoming.resolutionResult
+            val selected = graph.allComponents.mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" }
+            check(selected.none { it.name == "networkcore" }) { "$name contains the incompatible full NetworkCore" }
             for ((artifact, version, _) in pins) {
                 val versions = selected.filter { it.name == artifact }.map { it.version }.distinct()
-                check(versions == listOf(version)) { "$name resolved unverified dev.n2k02:$artifact $versions" }
+                check(versions == listOf(version) || (artifact == "networkcore-updater" && name.endsWith("CompileClasspath") && versions.isEmpty())) {
+                    "$name resolved unverified dev.n2k02:$artifact $versions"
+                }
+            }
+            if (name.endsWith("RuntimeClasspath")) {
+                val edges = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { it.from.moduleVersion?.let { m -> m.group == "dev.n2k02" && m.name == "updater" } == true }
+                    .filter { (it.requested as? org.gradle.api.artifacts.component.ModuleComponentSelector)?.let { req ->
+                        req.group == "dev.n2k02" && req.module == "networkcore" && req.version == verifiedNetworkCoreVersion
+                    } == true }
+                check(edges.isNotEmpty() && edges.all { it.selected.moduleVersion?.let { m ->
+                    m.group == "dev.n2k02" && m.name == "networkcore-updater" && m.version == verifiedNetworkCoreVersion
+                } == true }) { "$name must substitute the exact published updater edge" }
             }
         }
     }

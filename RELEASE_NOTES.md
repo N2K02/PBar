@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Lightweight Rust networking and manual-only updater replace the full download engine and obsolete auto-install code.
 - Improved: Overlay drawing avoids a JNI transition on every frame.
 - Improved: Timer progress and thermal pacing retain their existing behavior, with regression coverage.
 - Improved: Rust notification parsing skips whitespace already examined after a failed percentage candidate.
