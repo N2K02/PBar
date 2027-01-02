@@ -13,6 +13,8 @@ class OverlayAnimationEfficiencyTest {
         ).first { it.exists() }
         val source = file.readText()
         assertTrue(source.contains("OverlayFramePlanner.plan("))
+        // Avoid a 14-argument JNI transition on every Canvas draw; native parity remains separately tested.
+        assertTrue(source.substringAfter("OverlayFramePlanner.plan(").substringBefore("val displayProgress").contains("native = false"))
         assertTrue(source.contains("if (nextDelay != null) postDelayed(nextStep, nextDelay)"))
         // Every draw plans the next one, so each has to drop the one still waiting.
         assertFalse(source.contains("postInvalidateDelayed("))

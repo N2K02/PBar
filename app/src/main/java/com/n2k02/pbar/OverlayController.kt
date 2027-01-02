@@ -365,7 +365,7 @@ class OverlayController(private val host: Context) {
                 (if (mediaPlaying) OverlayFramePlanner.PLAYING else 0) or (if (indeterminate) OverlayFramePlanner.INDETERMINATE else 0) or
                 (if (signal) OverlayFramePlanner.SIGNAL else 0) or (if (animationAllowed) OverlayFramePlanner.ANIMATION else 0)
             val plan = OverlayFramePlanner.plan(flags,now,demoStartedAt,progress,timerRemainingMs,timerDurationMs,timerAnchorElapsed,
-                mediaPositionMs,mediaDurationMs,mediaAnchorElapsed,mediaSpeed,positionCorrectionMs,correctionAnchorElapsed,maxOf(width,height))
+                mediaPositionMs,mediaDurationMs,mediaAnchorElapsed,mediaSpeed,positionCorrectionMs,correctionAnchorElapsed,maxOf(width,height),native = false)
             val displayProgress = OverlayFramePlanner.progress(plan)
             paint.style = Paint.Style.FILL
             // Keep the inactive track subtle so the coloured, played portion stands out.

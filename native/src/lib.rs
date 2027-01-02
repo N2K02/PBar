@@ -44,6 +44,8 @@ fn text_percent(text: &[u16]) -> i32 {
         let mut end = i;
         while end < text.len() && ascii_space(text[end]) { end += 1; }
         if end < text.len() && text[end] == 37 { return number; }
+        // Whitespace cannot begin another ASCII digit run.
+        i = end;
     }
     -1
 }
@@ -72,6 +74,15 @@ pub extern "C" fn notification_read_progress(max:i32, progress:i32, flags:i32, t
     #[test]fn text_boundaries(){
         for (text,expected) in [("42% of 1.2 GB",42),("100 %",100),("250%, 7%",7),("01%",-1),("0%",0),("9\t%",9),("5\u{a0}%",-1),("😀10%",10),("12345678901%",-1),("٢٠%",-1)] {
             assert_eq!(text_percent(&text.encode_utf16().collect::<Vec<_>>()),expected,"{}",text);
+        }
+    }
+    #[test]fn failed_candidate_skips_only_whitespace(){
+        for (input, expected) in [
+            ("12    34%",34),("12\t\n\r7%",7),("12    x9%",9),
+            ("100  250%  2%",2),("1    ",-1),("1\u{a0}2%",2),
+            ("12    %",12),("0  0%",0),("000    42%",42)
+        ] {
+            assert_eq!(text_percent(&input.encode_utf16().collect::<Vec<_>>()),expected);
         }
     }
     #[test]fn numeric_saturation_and_precedence(){

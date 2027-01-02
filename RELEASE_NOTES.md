@@ -1,5 +1,6 @@
 ## Experimental
-No user-facing changes; verification-only build.
+- Improved: Overlay drawing avoids a JNI transition on every frame while preserving timer and thermal pacing.
+- Improved: Rust notification parsing skips whitespace already examined after a failed percentage candidate.
 
 ## Stable
 - Improved: Download time estimates and progress learning use one consistent Rust session engine.
